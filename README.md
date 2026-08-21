@@ -1,0 +1,717 @@
+# SIMX
+
+**SIMX** is a high-performance exchange simulation framework designed to provide a realistic environment for multiple autonomous trading agents to interact, compete, and learn.
+
+The core idea is to build an exchange from the ground up rather than treating the market as a simple price/time-series environment.
+
+At the center of SIMX is a **Central Limit Order Book (CLOB)** and a low-latency **matching engine**. Around the exchange, SIMX will provide market participants, market dynamics, agent interaction, and eventually reinforcement-learning environments.
+
+---
+
+## Vision
+
+The long-term goal of SIMX is to create a simulated exchange where multiple RL agents can participate in the same market.
+
+Instead of:
+
+```text
+Market Data
+    ↓
+RL Agent
+    ↓
+Action
+    ↓
+Reward
+```
+
+SIMX aims for:
+
+```text
+                    ┌──────────────┐
+                    │   RL Agent   │
+                    └──────┬───────┘
+                           │
+                        Orders
+                           │
+                           ▼
+┌──────────────┐     ┌───────────────┐     ┌──────────────┐
+│   RL Agent   │────▶│               │◀────│   RL Agent   │
+└──────────────┘     │    SIMX       │     └──────────────┘
+                     │   Exchange    │
+┌──────────────┐     │               │
+│ Market Flow  │────▶│ Order Book +  │
+└──────────────┘     │ MatchingEngine │
+                     └───────┬───────┘
+                             │
+                       Trades / State
+                             │
+                             ▼
+                    ┌──────────────────┐
+                    │ Agent Observations│
+                    │    + Rewards      │
+                    └──────────────────┘
+```
+
+The market itself becomes part of the environment.
+
+Agents do not simply predict a price.
+
+They **participate in the market**.
+
+---
+
+## Project Goals
+
+SIMX is being developed around several goals:
+
+- Build a realistic exchange simulation
+- Implement a low-latency matching engine
+- Maintain a proper central limit order book
+- Support multiple market participants
+- Allow agents to submit and manage orders
+- Allow market participants to interact with each other
+- Generate trades and market state from actual order flow
+- Provide an environment suitable for reinforcement learning
+- Study emergent market behavior
+- Benchmark exchange performance under large workloads
+
+---
+
+## Current Status
+
+The project is currently focused on the **exchange and matching-engine layer**.
+
+The matching engine currently supports:
+
+- Limit orders
+- Market orders
+- Buy/Sell sides
+- Price-time priority
+- FIFO execution
+- Partial fills
+- Full fills
+- Order cancellation
+- Order modification
+- Trade generation
+- Price-level management
+- Direct order lookup
+- Large order-book simulation
+
+The current matching-engine documentation is maintained separately in:
+
+```text
+docs/
+└── matching_engine_docs.md
+```
+
+---
+
+## High-Level Architecture
+
+The intended SIMX architecture is:
+
+```text
+                         SIMX
+                          │
+             ┌────────────┴────────────┐
+             │                         │
+         EXCHANGE                  MARKET
+             │                         │
+     ┌───────┴────────┐          Market Flow
+     │                │               │
+Order Management   Matching           │
+     │              Engine            │
+     │                │               │
+     └────────┬───────┘               │
+              │                       │
+              └───────────┬───────────┘
+                          │
+                    Order Book
+                          │
+                       Trades
+                          │
+              ┌───────────┴───────────┐
+              │                       │
+          RL Agents             Market Participants
+              │                       │
+              └───────────┬───────────┘
+                          │
+                       Rewards
+```
+
+---
+
+## Core Components
+
+### 1. Exchange
+
+The exchange is responsible for enforcing the rules of the simulated market.
+
+Responsibilities include:
+
+- Order submission
+- Order validation
+- Order cancellation
+- Order modification
+- Matching
+- Trade generation
+- Order-book maintenance
+- Market-state generation
+
+The exchange should behave deterministically given the same sequence of events.
+
+---
+
+### 2. Matching Engine
+
+The matching engine is the latency-sensitive core of SIMX.
+
+It maintains:
+
+```text
+BUY BOOK
+   │
+   ├── Price Levels
+   │      └── FIFO Orders
+   │
+SELL BOOK
+   │
+   ├── Price Levels
+   │      └── FIFO Orders
+```
+
+The current implementation uses:
+
+| Component | Data Structure |
+|---|---|
+| Price levels | `std::array` |
+| Active buy prices | `std::set<uint64_t>` |
+| Active sell prices | `std::set<uint64_t>` |
+| Orders at price | `std::list<Order *>` |
+| Order lookup | `std::unordered_map` |
+| Order location | Stored `std::list` iterator |
+| Price representation | `uint64_t` |
+
+The design is intended to provide:
+
+- Fast price-level access
+- Fast best-bid/best-ask lookup
+- FIFO execution
+- O(1) order removal once the order location is known
+
+See:
+
+```text
+docs/matching_engine_docs.md
+```
+
+for detailed matching-engine design and benchmarks.
+
+---
+
+### 3. Market Simulation
+
+The market simulation provides activity around the agents.
+
+It can generate:
+
+- Passive limit orders
+- Aggressive limit orders
+- Market orders
+- Cancellations
+- Modifications
+- Price movement
+- Background liquidity
+- External market participants
+
+The purpose is not simply to replay a fixed price series.
+
+The eventual objective is to allow market behavior to emerge from the interaction between participants.
+
+---
+
+### 4. RL Agents
+
+RL agents will interact with SIMX through the exchange interface.
+
+An agent may eventually be able to:
+
+```text
+BUY
+SELL
+CANCEL
+MODIFY
+MARKET BUY
+MARKET SELL
+HOLD
+```
+
+An agent receives observations describing the current market and submits actions to the exchange.
+
+A simplified interaction loop is:
+
+```text
+Observation
+     │
+     ▼
+ RL Agent
+     │
+     ▼
+  Action
+     │
+     ▼
+ SIMX Exchange
+     │
+     ├── Validate
+     ├── Match
+     ├── Update Book
+     └── Generate Trades
+     │
+     ▼
+ New Market State
+     │
+     ▼
+ Reward
+     │
+     └───────────────► RL Agent
+```
+
+---
+
+## Multi-Agent Market
+
+The long-term objective is to support multiple agents simultaneously.
+
+For example:
+
+```text
+             ┌───────────┐
+             │  Agent A  │
+             └─────┬─────┘
+                   │
+             ┌─────▼─────┐
+             │           │
+┌────────────┤   SIMX    ├────────────┐
+│            │ Exchange  │            │
+│            │           │            │
+│            └─────┬─────┘            │
+│                  │                  │
+▼                  ▼                  ▼
+Agent B          Agent C          Agent D
+```
+
+All agents interact with the same market.
+
+Therefore an agent's actions can affect:
+
+- Available liquidity
+- Execution prices
+- Spread
+- Market depth
+- Inventory
+- Volatility
+- Other agents' opportunities
+
+This is fundamentally different from an environment where agents independently act on a historical price series.
+
+---
+
+## Market Interaction
+
+SIMX is intended to model the market as an interaction between participants.
+
+A simplified market can contain:
+
+```text
+RL Agents
+    +
+Market Makers
+    +
+Noise Traders
+    +
+Background Order Flow
+    +
+External Market Data
+```
+
+These participants collectively generate the order flow observed by the exchange.
+
+The matching engine then determines which orders execute.
+
+---
+
+## Exchange State
+
+The exchange maintains state such as:
+
+```text
+Order Book
+    │
+    ├── Best Bid
+    ├── Best Ask
+    ├── Bid Depth
+    ├── Ask Depth
+    ├── Spread
+    └── Price Levels
+```
+
+Trade state includes:
+
+```text
+Trades
+    │
+    ├── Price
+    ├── Quantity
+    ├── Timestamp
+    ├── Buy Order
+    └── Sell Order
+```
+
+Agent state can eventually include:
+
+```text
+Portfolio
+    │
+    ├── Cash
+    ├── Inventory
+    ├── Unrealized PnL
+    ├── Realized PnL
+    └── Open Orders
+```
+
+---
+
+## Performance Philosophy
+
+SIMX is intended to support potentially large numbers of market events and agents.
+
+The matching engine therefore follows a simple principle:
+
+> **Keep the critical path simple and optimize based on measurement.**
+
+Avoid unnecessary abstraction inside latency-sensitive code.
+
+Performance should be evaluated using:
+
+- Latency
+- P50
+- P95
+- P99
+- P99.9
+- Throughput
+- Memory usage
+- Large-book behavior
+
+For the larger SIMX environment, another important metric will eventually become:
+
+```text
+Environment steps / second
+```
+
+because RL training may require millions or billions of exchange interactions.
+
+---
+
+## Matching Engine Benchmark
+
+The current matching engine has been benchmarked with 10M operations.
+
+Current `std::list + iterator` implementation:
+
+| Operation | Average | P99 | P99.9 | Throughput |
+|---|---:|---:|---:|---:|
+| Limit | 613 ns | 750 ns | 959 ns | 580K/s |
+| Cancel | 359 ns | 458 ns | 542 ns | 837K/s |
+| Modify | 956 ns | 1.083 µs | 1.375 µs | 466K/s |
+| Market | 610 ns | 708 ns | 916 ns | 581K/s |
+
+These are local development benchmarks and should primarily be used for comparing implementations under the same environment.
+
+---
+
+## Large Market Simulation
+
+A 10M-event simulation has also been tested with a large resting book.
+
+Example result:
+
+```text
+Events              : 10,000,000
+
+Orders              : 8,845,075
+Limit orders        : 7,634,119
+  Passive limits    : 6,120,144
+  Aggressive limits : 1,513,975
+Market orders       : 1,210,956
+Cancels             : 711,012
+Modifies            : 443,913
+
+Trades              : 5,893,113
+Traded quantity     : 32,977,912
+
+Filled orders       : 2,770,892
+Partial fills       : 129,620
+Cancelled orders    : 711,012
+Resting orders      : 1,951,368
+```
+
+Latency:
+
+```text
+P50      : 666 ns
+P90      : 2.25 µs
+P95      : 2.92 µs
+P99      : 4.92 µs
+P99.9    : 12.96 µs
+```
+
+Simulation throughput:
+
+```text
+~453K events/sec
+```
+
+This benchmark is particularly useful because the book reached approximately:
+
+```text
+1.95 million resting orders
+```
+
+---
+
+## Why SIMX?
+
+Traditional trading RL environments often simplify the market into:
+
+```text
+price[t]
+   ↓
+agent action
+   ↓
+price[t+1]
+   ↓
+reward
+```
+
+SIMX aims to move closer to:
+
+```text
+Agent Action
+     ↓
+Exchange
+     ↓
+Order Book
+     ↓
+Matching
+     ↓
+Trade
+     ↓
+Market State
+     ↓
+Agent Reward
+```
+
+This makes the environment suitable for studying strategies that depend on:
+
+- Liquidity
+- Order-book imbalance
+- Spread
+- Queue position
+- Execution probability
+- Market impact
+- Inventory
+- Adverse selection
+- Order placement
+- Cancellation
+- Timing
+- Competition
+
+---
+
+## Development Principles
+
+### 1. Measurement over assumptions
+
+Data structures should be selected based on actual workload measurements.
+
+### 2. Keep the matching path simple
+
+Avoid unnecessary abstraction in latency-sensitive code.
+
+### 3. Determinism
+
+Given the same event stream and initial state, the exchange should produce the same result.
+
+### 4. Separation of concerns
+
+The exchange should remain independent from individual trading strategies.
+
+Agents should interact with the exchange through a well-defined interface.
+
+### 5. Realism where it matters
+
+The goal is not to perfectly reproduce every detail of a real exchange.
+
+The goal is to capture the market mechanics that materially affect agent behavior.
+
+---
+
+## Planned Roadmap
+
+### Matching Engine
+
+- [x] Limit orders
+- [x] Market orders
+- [x] Price-time priority
+- [x] FIFO price levels
+- [x] Partial fills
+- [x] Full fills
+- [x] Cancellation
+- [x] Modification
+- [x] Trade generation
+- [x] Direct order lookup
+- [x] Direct order removal
+- [x] Active price tracking
+- [x] Large-book simulation
+- [x] Performance benchmarking
+
+### Exchange
+
+- [ ] Exchange event model
+- [ ] Order validation
+- [ ] Account state
+- [ ] Position management
+- [ ] Fees
+- [ ] Risk checks
+- [ ] Market participant abstraction
+- [ ] Event/replay system
+
+### Market Simulation
+
+- [ ] More realistic order-flow generation
+- [ ] Order lifetime modelling
+- [ ] Dynamic market regimes
+- [ ] Market-maker behaviour
+- [ ] Noise traders
+- [ ] External/background flow
+- [ ] Multi-symbol simulation
+
+### RL Environment
+
+- [ ] Agent API
+- [ ] Observation model
+- [ ] Action model
+- [ ] Reward model
+- [ ] Multi-agent environment
+- [ ] Agent inventory management
+- [ ] PnL tracking
+- [ ] Training integration
+- [ ] Parallel environment execution
+
+### Research
+
+- [ ] Multi-agent competition
+- [ ] Emergent market behaviour
+- [ ] Market impact
+- [ ] Liquidity provision strategies
+- [ ] Execution strategies
+- [ ] Market making
+- [ ] Adversarial strategies
+- [ ] Agent specialization
+- [ ] Market stability analysis
+
+---
+
+## Project Structure
+
+The exact structure may evolve, but conceptually:
+
+```text
+SIMX/
+│
+├── include/
+│   └── simx/
+│       ├── matchingEngine.hpp
+│       ├── orderBook.hpp
+│       ├── order.hpp
+│       └── ...
+│
+├── src/
+│   ├── matchingEngine.cpp
+│   ├── orderBook.cpp
+│   └── ...
+│
+├── tests/
+│   ├── matching/
+│   └── ...
+│
+├── benchmarks/
+│   └── ...
+│
+├── simulation/
+│   └── ...
+│
+├── docs/
+│   └── matching_engine_docs.md
+│
+└── README.md
+```
+
+---
+
+## Current Focus
+
+The immediate focus is the exchange core:
+
+```text
+Order
+  ↓
+Order Book
+  ↓
+Matching Engine
+  ↓
+Trade
+  ↓
+Market State
+```
+
+Once the exchange mechanics are stable and sufficiently performant, the next major layer is the participant/agent interface.
+
+The eventual target is:
+
+```text
+             SIMX EXCHANGE
+                   │
+       ┌───────────┼───────────┐
+       │           │           │
+    RL Agent    RL Agent    RL Agent
+       │           │           │
+       └───────────┼───────────┘
+                   │
+              Order Flow
+                   │
+                   ▼
+              Order Book
+                   │
+                   ▼
+              Matching
+                   │
+                   ▼
+                Trades
+                   │
+                   ▼
+             New Market State
+                   │
+                   ▼
+              Agent Rewards
+```
+
+---
+
+## Status
+
+SIMX is currently in active development.
+
+The matching-engine layer is functional and has been benchmarked at the 10M-operation scale.
+
+The next stage is to build the exchange and agent interfaces around the matching engine, eventually turning SIMX into a multi-agent trading environment where autonomous strategies compete within the same simulated market.

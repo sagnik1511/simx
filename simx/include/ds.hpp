@@ -53,4 +53,26 @@ struct OrderBook {
   std::map<uint64_t, PriceLevel *, std::less<uint64_t>> sellSide;
 };
 
+enum class OrderStatus {
+  ACCEPTED,
+  PARTIALLY_FILLED,
+  FILLED,
+  CANCELLED,
+  MODIFIED,
+  REJECTED,
+};
+
+struct OrderResponse {
+  uint64_t orderId;
+  OrderStatus status;
+  uint64_t filledQuantity;
+  uint64_t remainingQuantity;
+  uint64_t ts;
+
+  OrderResponse(uint64_t orderId, OrderStatus status, uint64_t filledQuantity,
+                uint64_t remainingQuantity, uint64_t ts)
+      : orderId(orderId), status(status), filledQuantity(filledQuantity),
+        remainingQuantity(remainingQuantity), ts(ts) {}
+};
+
 #endif

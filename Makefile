@@ -1,17 +1,47 @@
 CXX := g++
-CXXFLAGS := -std=c++17 -Wall -Wextra -Iinclude
 
-TARGET := main
+CXXFLAGS := -std=c++17 -Wall -Wextra -O2 -Iinclude
 
-SRC := benchmark.cpp $(wildcard simx/src/*.cpp)
+SRC := $(wildcard simx/src/*.cpp)
 
-$(TARGET): $(SRC)
-	$(CXX) $(CXXFLAGS) $(SRC) -o $(TARGET)
+BIN_DIR := bin
+
+
+.PHONY: clean
+
+
+# ------------------------------------------------------------
+# Generic build
+#
+# make test
+# make benchmark
+# make sim
+#
+# test.cpp      -> bin/test
+# benchmark.cpp -> bin/benchmark
+# sim.cpp       -> bin/sim
+# ------------------------------------------------------------
+
+%: %.cpp $(SRC)
+	@mkdir -p $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) $(SRC) $< -o $(BIN_DIR)/$@
+
+
+# ------------------------------------------------------------
+# Generic run
+#
+# make run-test
+# make run-benchmark
+# make run-sim
+# ------------------------------------------------------------
+
+run-%: %
+	./$(BIN_DIR)/$*
+
+
+# ------------------------------------------------------------
+# Clean
+# ------------------------------------------------------------
 
 clean:
-	rm -f $(TARGET)
-
-run: $(TARGET)
-	./$(TARGET)
-
-.PHONY: clean run
+	rm -rf $(BIN_DIR)

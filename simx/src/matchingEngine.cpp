@@ -24,6 +24,7 @@ void MatchingEngine::updateBooks(const std::string &symbol, Order *order) {
 
     // Add order to the price level
     orderBooks[symbol]->buySide[order->price]->orders.push_back(order);
+    orderIdx[order->orderId] = order;
   } else {
 
     // Create price level if it doesn't exist
@@ -34,6 +35,7 @@ void MatchingEngine::updateBooks(const std::string &symbol, Order *order) {
 
     // Add order to the price level
     orderBooks[symbol]->sellSide[order->price]->orders.push_back(order);
+    orderIdx[order->orderId] = order;
   }
 }
 
@@ -91,8 +93,8 @@ void MatchingEngine::printOrderBook(const std::string &symbol) {
   std::cout << "\n";
 }
 
-std::vector<Trade *> MatchingEngine::execute(const std::string &symbol,
-                                             Order *order) {
+std::pair<OrderResponse, std::vector<Trade *>>
+MatchingEngine::execute(const std::string &symbol, Order *order) {
 
   std::vector<Trade *> executedTrades;
 
@@ -146,6 +148,7 @@ std::vector<Trade *> MatchingEngine::execute(const std::string &symbol,
 
           // If the sell order is fully filled, remove it from the price level
           if (sellOrder->remQuantity == 0) {
+            orderIdx.erase(sellOrder->orderId);
             orders.pop_front();
           }
         }
@@ -199,6 +202,7 @@ std::vector<Trade *> MatchingEngine::execute(const std::string &symbol,
 
           // If the buy order is fully filled, remove it from the price level
           if (buyOrder->remQuantity == 0) {
+            orderIdx.erase(buyOrder->orderId);
             orders.pop_front();
           }
         }
@@ -218,10 +222,84 @@ std::vector<Trade *> MatchingEngine::execute(const std::string &symbol,
     }
   }
 
-  // If the order is not fully filled, we need to mark an failed trade
-  // (full/partial can b decided later)
   if (order->remQuantity > 0) {
     executedTrades.push_back(nullptr);
   }
-  return executedTrades;
+
+  // Create an OrderResponse object to return the status of the order
+  OrderResponse response(order->orderId, OrderStatus::ACCEPTED,
+                         order->quantity - order->remQuantity,
+                         order->remQuantity, nowNano());
+
+  // Market orders are cancelled if they are not filled immediately
+  if (order->orderType == OrderType::MARKET && response.filledQuantity == 0) {
+
+    response.status = OrderStatus::CANCELLED;
+  } else if (response.filledQuantity == order->quantity) {
+    response.status = OrderStatus::FILLED;
+  } else if (response.filledQuantity > 0) {
+    response.status = OrderStatus::PARTIALLY_FILLED;
+  }
+
+  return std::make_pair(response, executedTrades);
 };
+
+std::pair<OrderResponse, Order *>
+MatchingEngine::cancel(const std::string &symbol, uint64_t orderId) {
+
+  if (orderIdx.find(orderId) == orderIdx.end()) {
+    return std::make_pair(
+        OrderResponse(orderId, OrderStatus::REJECTED, 0, 0, nowNano()),
+        nullptr);
+  }
+
+  Order *order = orderIdx[orderId];
+  PriceLevel *priceLevel;
+  // Find prie level and remove order from it
+  if (order->side == Side::BUY) {
+    priceLevel = orderBooks.at(symbol)->buySide.at(order->price);
+  } else {
+    priceLevel = orderBooks.at(symbol)->sellSide.at(order->price);
+  }
+
+  for (auto it = priceLevel->orders.begin(); it != priceLevel->orders.end();
+       ++it) {
+    if ((*it)->orderId == orderId) {
+      priceLevel->orders.erase(it);
+      orderIdx.erase(orderId);
+      break;
+    }
+  }
+
+  if (priceLevel->orders.empty()) {
+    delete priceLevel;
+    if (order->side == Side::BUY) {
+      orderBooks[symbol]->buySide.erase(order->price);
+    } else {
+      orderBooks[symbol]->sellSide.erase(order->price);
+    }
+  }
+
+  return std::make_pair(OrderResponse(orderId, OrderStatus::CANCELLED,
+                                      order->quantity - order->remQuantity,
+                                      order->remQuantity, nowNano()),
+                        order);
+}
+
+std::pair<OrderResponse, std::vector<Trade *>>
+MatchingEngine::modify(const std::string &symbol, uint64_t orderId,
+                       uint64_t newPrice, uint64_t newQuantity) {
+
+  // Cancel the existing order
+
+  auto [cancelResponse, order] = cancel(symbol, orderId);
+  if (cancelResponse.status == OrderStatus::REJECTED) {
+    return std::make_pair(cancelResponse, std::vector<Trade *>());
+  }
+
+  // Modify cancelled order
+  order->price = newPrice;
+  order->quantity = order->remQuantity = newQuantity;
+
+  return execute(symbol, order);
+}

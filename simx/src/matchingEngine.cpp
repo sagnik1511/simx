@@ -13,28 +13,32 @@ void MatchingEngine::updateBooks(const std::string &symbol, Order *order) {
     orderBooks[symbol] = new OrderBook();
   }
 
-  // Add order to the appropriate side of the order book
+  // Calculate the index for the price level in the order book arrays
+  // Example: If startPrice = 10000, order->price = 10050, then priceIndex =
+  // 10050 - 10000 + 50000 = 50050
+  uint64_t priceIndex = order->price - startPrice + MAX_PRICE_RANGE;
+
   if (order->side == Side::BUY) {
 
     // Create price level if it doesn't exist
-    if (orderBooks[symbol]->buySide.find(order->price) ==
-        orderBooks[symbol]->buySide.end()) {
-      orderBooks[symbol]->buySide[order->price] = new PriceLevel();
+    if (orderBooks[symbol]->buySide[priceIndex] == nullptr) {
+      orderBooks[symbol]->buySide[priceIndex] = new PriceLevel();
     }
 
     // Add order to the price level
-    orderBooks[symbol]->buySide[order->price]->orders.push_back(order);
+    orderBooks[symbol]->buySide[priceIndex]->orders.push_back(order);
+    orderBooks[symbol]->buyPrices.insert(order->price);
     orderIdx[order->orderId] = order;
   } else {
 
     // Create price level if it doesn't exist
-    if (orderBooks[symbol]->sellSide.find(order->price) ==
-        orderBooks[symbol]->sellSide.end()) {
-      orderBooks[symbol]->sellSide[order->price] = new PriceLevel();
+    if (orderBooks[symbol]->sellSide[priceIndex] == nullptr) {
+      orderBooks[symbol]->sellSide[priceIndex] = new PriceLevel();
     }
 
     // Add order to the price level
-    orderBooks[symbol]->sellSide[order->price]->orders.push_back(order);
+    orderBooks[symbol]->sellSide[priceIndex]->orders.push_back(order);
+    orderBooks[symbol]->sellPrices.insert(order->price);
     orderIdx[order->orderId] = order;
   }
 }
@@ -52,45 +56,72 @@ void MatchingEngine::updateBooks(const std::string &symbol, Order *order) {
 //  Price=101.5, Quantity=400
 
 void MatchingEngine::printOrderBook(const std::string &symbol) {
-  if (orderBooks.find(symbol) == orderBooks.end()) {
+
+  auto it = orderBooks.find(symbol);
+
+  if (it == orderBooks.end()) {
     std::cout << "No order book for symbol: " << symbol << std::endl;
     return;
   }
 
-  OrderBook *orderBook = orderBooks[symbol];
+  OrderBook *orderBook = it->second;
 
   std::cout << "Order Book for symbol: " << symbol << std::endl;
 
-  // Print Bids
+  // --------------------------------------------------
+  // BIDS
+  // Highest price -> lowest price
+  // --------------------------------------------------
+
   std::cout << Color::Green << "[#]Bids" << std::endl;
   std::cout << Color::Green << "====================" << std::endl;
-  for (const auto &priceLevel : orderBook->buySide) {
-    uint64_t price = priceLevel.first;
+
+  for (auto price = orderBook->buyPrices.rbegin();
+       price != orderBook->buyPrices.rend(); ++price) {
+    PriceLevel *priceLevel =
+        orderBook->buySide[*price - startPrice + MAX_PRICE_RANGE];
+
+    if (priceLevel == nullptr)
+      continue;
+
     uint64_t totalQuantity = 0;
 
-    for (const auto &order : priceLevel.second->orders) {
+    for (const auto &order : priceLevel->orders) {
       totalQuantity += order->remQuantity;
     }
 
-    std::cout << Color::Green << "Price=" << price
+    std::cout << Color::Green << "Price=" << *price
               << ", Quantity=" << totalQuantity << std::endl;
   }
 
-  // Print Asks
+  // --------------------------------------------------
+  // ASKS
+  // Lowest price -> highest price
+  // --------------------------------------------------
+
   std::cout << Color::Red << "[#]Asks" << std::endl;
   std::cout << Color::Red << "====================" << std::endl;
-  for (const auto &priceLevel : orderBook->sellSide) {
-    uint64_t price = priceLevel.first;
+
+  for (auto price = orderBook->sellPrices.begin();
+       price != orderBook->sellPrices.end(); ++price) {
+    PriceLevel *priceLevel =
+        orderBook->sellSide[*price - startPrice + MAX_PRICE_RANGE];
+
+    if (priceLevel == nullptr)
+      continue;
+
     uint64_t totalQuantity = 0;
 
-    for (const auto &order : priceLevel.second->orders) {
+    for (const auto &order : priceLevel->orders) {
       totalQuantity += order->remQuantity;
     }
 
-    std::cout << Color::Red << "Price=" << price
+    std::cout << Color::Red << "Price=" << *price
               << ", Quantity=" << totalQuantity << std::endl;
   }
-  std::cout << "\n";
+
+  // Come to default color
+  std::cout << Color::Reset << '\n';
 }
 
 std::pair<OrderResponse, std::vector<Trade *>>
@@ -114,16 +145,15 @@ MatchingEngine::execute(const std::string &symbol, Order *order) {
     // If the order is a buy order, we need to check the sell side of the order
     // book
     if (order->side == Side::BUY) {
-      if (book->sellSide.empty()) {
+      if (book->sellPrices.empty()) {
         updateBooks(symbol, order);
-
         break;
       }
 
       // Price Match : Order Buy Price >= Best Ask Price
-      auto bestAsk = book->sellSide.begin();
-      uint64_t bestAskPrice = bestAsk->first;
-      PriceLevel *pricelevel = bestAsk->second;
+      uint64_t bestAskPrice = *book->sellPrices.begin();
+      uint64_t priceIndex = bestAskPrice - startPrice + MAX_PRICE_RANGE;
+      PriceLevel *pricelevel = book->sellSide[priceIndex];
       if (order->orderType == OrderType::MARKET ||
           order->price >= bestAskPrice) {
         auto &orders = pricelevel->orders;
@@ -154,7 +184,8 @@ MatchingEngine::execute(const std::string &symbol, Order *order) {
         }
         if (orders.empty()) {
           delete pricelevel;
-          book->sellSide.erase(bestAsk);
+          book->sellSide[priceIndex] = nullptr;
+          book->sellPrices.erase(bestAskPrice);
         }
       } else {
         // If the order cannot be matched, we need to add it to the order book
@@ -166,16 +197,17 @@ MatchingEngine::execute(const std::string &symbol, Order *order) {
 
       // If the order is a sell order, we need to check the buy side of the
       // order book
-      if (book->buySide.empty()) {
+      if (book->buyPrices.empty()) {
         updateBooks(symbol, order);
 
         break;
       }
 
       // Price Match : Order Sell Price <= Best Bid Price
-      auto bestBid = book->buySide.begin();
-      uint64_t bestBidPrice = bestBid->first;
-      PriceLevel *pricelevel = bestBid->second;
+
+      uint64_t bestBidPrice = *book->buyPrices.rbegin();
+      uint64_t priceIndex = bestBidPrice - startPrice + MAX_PRICE_RANGE;
+      PriceLevel *pricelevel = book->buySide[priceIndex];
       if (order->orderType == OrderType::MARKET ||
           order->price <= bestBidPrice) {
 
@@ -208,7 +240,8 @@ MatchingEngine::execute(const std::string &symbol, Order *order) {
         }
         if (orders.empty()) {
           delete pricelevel;
-          book->buySide.erase(bestBid);
+          book->buySide[priceIndex] = nullptr;
+          book->buyPrices.erase(bestBidPrice);
         }
       } else {
         // If the order cannot be matched, we need to add it to the order book
@@ -254,12 +287,14 @@ MatchingEngine::cancel(const std::string &symbol, uint64_t orderId) {
   }
 
   Order *order = orderIdx[orderId];
-  PriceLevel *priceLevel;
+  uint64_t priceIndex = order->price - startPrice + MAX_PRICE_RANGE;
+
   // Find prie level and remove order from it
+  PriceLevel *priceLevel;
   if (order->side == Side::BUY) {
-    priceLevel = orderBooks.at(symbol)->buySide.at(order->price);
+    priceLevel = orderBooks.at(symbol)->buySide[priceIndex];
   } else {
-    priceLevel = orderBooks.at(symbol)->sellSide.at(order->price);
+    priceLevel = orderBooks.at(symbol)->sellSide[priceIndex];
   }
 
   for (auto it = priceLevel->orders.begin(); it != priceLevel->orders.end();
@@ -274,9 +309,11 @@ MatchingEngine::cancel(const std::string &symbol, uint64_t orderId) {
   if (priceLevel->orders.empty()) {
     delete priceLevel;
     if (order->side == Side::BUY) {
-      orderBooks[symbol]->buySide.erase(order->price);
+      orderBooks[symbol]->buySide[priceIndex] = nullptr;
+      orderBooks[symbol]->buyPrices.erase(order->price);
     } else {
-      orderBooks[symbol]->sellSide.erase(order->price);
+      orderBooks[symbol]->sellSide[priceIndex] = nullptr;
+      orderBooks[symbol]->sellPrices.erase(order->price);
     }
   }
 

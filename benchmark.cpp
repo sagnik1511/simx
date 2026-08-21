@@ -371,7 +371,7 @@ int main() {
    * 10'000'000
    */
 
-  constexpr uint64_t NUM_ORDERS = 1'000'000;
+  constexpr uint64_t NUM_ORDERS = 1'000'000'0;
 
   const std::string symbol = "AAPL";
 

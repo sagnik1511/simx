@@ -11,7 +11,7 @@
 
 class MatchingEngine {
 
-  uint64_t startPrice = 0;
+  const uint64_t startPrice = 100;
 
   uint64_t tradeIdCounter = 0;
   // For each symbol, we have an order book
@@ -21,6 +21,7 @@ class MatchingEngine {
   std::map<uint64_t, Order *> orderIdx;      // orderId -> price
 
 public:
+  const uint64_t priceLevels = MAX_PRICE_RANGE * 2 + 1;
   MatchingEngine() = default;
   ~MatchingEngine() = default;
 

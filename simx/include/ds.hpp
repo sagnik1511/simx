@@ -4,7 +4,11 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <list>
 #include <map>
+#include <set>
+
+constexpr size_t MAX_PRICE_RANGE = 50000;
 
 enum class Side { BUY = 0, SELL = 1 };
 
@@ -47,10 +51,12 @@ struct Trade {
 };
 
 struct OrderBook {
-  // Price -> Price level
-  std::map<uint64_t, PriceLevel *, std::greater<uint64_t>> buySide;
-  // Price -> Price level
-  std::map<uint64_t, PriceLevel *, std::less<uint64_t>> sellSide;
+
+  std::array<PriceLevel *, MAX_PRICE_RANGE * 2 + 1> buySide;
+  std::array<PriceLevel *, MAX_PRICE_RANGE * 2 + 1> sellSide;
+
+  std::set<uint64_t> buyPrices;
+  std::set<uint64_t> sellPrices;
 };
 
 enum class OrderStatus {

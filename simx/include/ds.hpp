@@ -2,7 +2,6 @@
 #define DS_HPP
 
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <list>
 #include <map>
@@ -32,7 +31,11 @@ struct Order {
 
 struct PriceLevel {
 
-  std::deque<Order *> orders;
+  std::list<Order *> orders;
+};
+
+struct OrderLocation {
+  std::list<Order *>::iterator position;
 };
 
 struct Trade {

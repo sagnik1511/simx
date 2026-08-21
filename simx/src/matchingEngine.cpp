@@ -26,9 +26,10 @@ void MatchingEngine::updateBooks(const std::string &symbol, Order *order) {
     }
 
     // Add order to the price level
-    orderBooks[symbol]->buySide[priceIndex]->orders.push_back(order);
+    PriceLevel *priceLevel = orderBooks[symbol]->buySide[priceIndex];
+    auto position = priceLevel->orders.insert(priceLevel->orders.end(), order);
     orderBooks[symbol]->buyPrices.insert(order->price);
-    orderIdx[order->orderId] = order;
+    orderIdx[order->orderId] = {position};
   } else {
 
     // Create price level if it doesn't exist
@@ -37,9 +38,10 @@ void MatchingEngine::updateBooks(const std::string &symbol, Order *order) {
     }
 
     // Add order to the price level
-    orderBooks[symbol]->sellSide[priceIndex]->orders.push_back(order);
+    PriceLevel *priceLevel = orderBooks[symbol]->sellSide[priceIndex];
+    auto position = priceLevel->orders.insert(priceLevel->orders.end(), order);
     orderBooks[symbol]->sellPrices.insert(order->price);
-    orderIdx[order->orderId] = order;
+    orderIdx[order->orderId] = {position};
   }
 }
 
@@ -280,40 +282,55 @@ MatchingEngine::execute(const std::string &symbol, Order *order) {
 std::pair<OrderResponse, Order *>
 MatchingEngine::cancel(const std::string &symbol, uint64_t orderId) {
 
-  if (orderIdx.find(orderId) == orderIdx.end()) {
+  auto idx = orderIdx.find(orderId);
+
+  if (idx == orderIdx.end()) {
+
     return std::make_pair(
         OrderResponse(orderId, OrderStatus::REJECTED, 0, 0, nowNano()),
         nullptr);
   }
 
-  Order *order = orderIdx[orderId];
+  // Get the iterator directly.
+  auto position = idx->second.position;
+
+  // Get the actual order.
+  Order *order = *position;
+
+  // Calculate price index.
   uint64_t priceIndex = order->price - startPrice + MAX_PRICE_RANGE;
 
-  // Find prie level and remove order from it
+  OrderBook *book = orderBooks.at(symbol);
+
+  // Find the price level directly from the price array.
   PriceLevel *priceLevel;
+
   if (order->side == Side::BUY) {
-    priceLevel = orderBooks.at(symbol)->buySide[priceIndex];
+    priceLevel = book->buySide[priceIndex];
   } else {
-    priceLevel = orderBooks.at(symbol)->sellSide[priceIndex];
+    priceLevel = book->sellSide[priceIndex];
   }
 
-  for (auto it = priceLevel->orders.begin(); it != priceLevel->orders.end();
-       ++it) {
-    if ((*it)->orderId == orderId) {
-      priceLevel->orders.erase(it);
-      orderIdx.erase(orderId);
-      break;
-    }
-  }
+  // Direct O(1) removal.
+  priceLevel->orders.erase(position);
 
+  // Remove order from lookup.
+  orderIdx.erase(idx);
+
+  // If price level is now empty, remove the level.
   if (priceLevel->orders.empty()) {
+
     delete priceLevel;
+
     if (order->side == Side::BUY) {
-      orderBooks[symbol]->buySide[priceIndex] = nullptr;
-      orderBooks[symbol]->buyPrices.erase(order->price);
+
+      book->buySide[priceIndex] = nullptr;
+      book->buyPrices.erase(order->price);
+
     } else {
-      orderBooks[symbol]->sellSide[priceIndex] = nullptr;
-      orderBooks[symbol]->sellPrices.erase(order->price);
+
+      book->sellSide[priceIndex] = nullptr;
+      book->sellPrices.erase(order->price);
     }
   }
 

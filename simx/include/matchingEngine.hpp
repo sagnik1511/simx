@@ -18,7 +18,7 @@ class MatchingEngine {
   std::map<std::string, OrderBook *> orderBooks;
 
   std::map<std::string, uint64_t> remOrders; // symbol -> remaining orders count
-  std::map<uint64_t, Order *> orderIdx;      // orderId -> price
+  std::map<uint64_t, OrderLocation> orderIdx; // orderId -> price
 
 public:
   const uint64_t priceLevels = MAX_PRICE_RANGE * 2 + 1;

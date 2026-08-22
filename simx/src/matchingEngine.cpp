@@ -1,7 +1,7 @@
 
 #include "../include/matchingEngine.hpp"
 
-void MatchingEngine::updateBooks(const std::string &symbol, Order *order) {
+void MatchingEngine::updateBooks(const Instrument &symbol, Order *order) {
 
   // Ignore market orders as they are not added to the order book
   if (order->orderType == OrderType::MARKET) {
@@ -9,8 +9,8 @@ void MatchingEngine::updateBooks(const std::string &symbol, Order *order) {
   }
 
   // Create orderbook if symbol isn't present
-  if (orderBooks.find(symbol) == orderBooks.end()) {
-    orderBooks[symbol] = new OrderBook();
+  if (orderBooks[symbol] == nullptr) {
+    orderBooks[symbol] = new OrderBook(); // TODO:unique_ptr
   }
 
   // Calculate the index for the price level in the order book arrays
@@ -57,18 +57,20 @@ void MatchingEngine::updateBooks(const std::string &symbol, Order *order) {
 //  Price=101.0, Quantity=200
 //  Price=101.5, Quantity=400
 
-void MatchingEngine::printOrderBook(const std::string &symbol) {
+void MatchingEngine::printOrderBook(const Instrument &symbol) {
 
-  auto it = orderBooks.find(symbol);
+  auto it = orderBooks[symbol];
 
-  if (it == orderBooks.end()) {
+  if (it == nullptr) {
     std::cout << "No order book for symbol: " << symbol << std::endl;
     return;
   }
 
-  OrderBook *orderBook = it->second;
+  OrderBook *orderBook = it;
 
-  std::cout << "Order Book for symbol: " << symbol << std::endl;
+  std::string symbolName = INSTRUMENT_REGISTRY[symbol];
+
+  std::cout << "Order Book for symbol: " << symbolName << std::endl;
 
   // --------------------------------------------------
   // BIDS
@@ -127,18 +129,38 @@ void MatchingEngine::printOrderBook(const std::string &symbol) {
 }
 
 std::pair<OrderResponse, std::vector<Trade *>>
-MatchingEngine::execute(const std::string &symbol, Order *order) {
+MatchingEngine::execute(const Instrument &symbol, Order *order) {
 
   std::vector<Trade *> executedTrades;
+
+  if (orderIdx.find(order->orderId) != orderIdx.end()) {
+    // std::cerr << "Order ID already exists: " << order->orderId << std::endl;
+    return std::make_pair(
+        OrderResponse(order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()),
+        executedTrades);
+  }
+
+  if (symbol >= INSTRUMENT_REGISTRY_SIZE) {
+    return std::make_pair(
+        OrderResponse(order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()),
+        executedTrades);
+  }
+
+  if (order->orderType == OrderType::LIMIT &&
+      (order->price < startPrice - MAX_PRICE_RANGE ||
+       order->price > startPrice + MAX_PRICE_RANGE)) {
+    return std::make_pair(
+        OrderResponse(order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()),
+        executedTrades);
+  }
 
   // Iterate through the opposite side of the order book and match orders
   // until no more matches can be made or the order is fully filled
   while (order->remQuantity > 0) {
 
     // If the order book for the symbol doesn't exist, we can't match
-    if (orderBooks.find(symbol) == orderBooks.end()) {
+    if (orderBooks[symbol] == nullptr) {
       updateBooks(symbol, order);
-
       break;
     }
 
@@ -269,10 +291,10 @@ MatchingEngine::execute(const std::string &symbol, Order *order) {
   // Market orders are cancelled if they are not filled immediately
   if (order->orderType == OrderType::MARKET && response.filledQuantity == 0) {
 
-    response.status = OrderStatus::CANCELLED;
+    response.status = OrderStatus::REJECTED;
   } else if (response.filledQuantity == order->quantity) {
     response.status = OrderStatus::FILLED;
-  } else if (response.filledQuantity > 0) {
+  } else if (response.remainingQuantity > 0) {
     response.status = OrderStatus::PARTIALLY_FILLED;
   }
 
@@ -280,7 +302,7 @@ MatchingEngine::execute(const std::string &symbol, Order *order) {
 };
 
 std::pair<OrderResponse, Order *>
-MatchingEngine::cancel(const std::string &symbol, uint64_t orderId) {
+MatchingEngine::cancel(const Instrument &symbol, uint64_t orderId) {
 
   auto idx = orderIdx.find(orderId);
 
@@ -300,7 +322,7 @@ MatchingEngine::cancel(const std::string &symbol, uint64_t orderId) {
   // Calculate price index.
   uint64_t priceIndex = order->price - startPrice + MAX_PRICE_RANGE;
 
-  OrderBook *book = orderBooks.at(symbol);
+  OrderBook *book = orderBooks[symbol];
 
   // Find the price level directly from the price array.
   PriceLevel *priceLevel;
@@ -341,7 +363,7 @@ MatchingEngine::cancel(const std::string &symbol, uint64_t orderId) {
 }
 
 std::pair<OrderResponse, std::vector<Trade *>>
-MatchingEngine::modify(const std::string &symbol, uint64_t orderId,
+MatchingEngine::modify(const Instrument &symbol, uint64_t orderId,
                        uint64_t newPrice, uint64_t newQuantity) {
 
   // Cancel the existing order

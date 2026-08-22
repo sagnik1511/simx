@@ -7,22 +7,19 @@
 #include <iomanip>
 #include <iostream>
 #include <random>
-#include <string>
 #include <unordered_map>
 #include <vector>
+
+using InstrumentId = uint16_t;
 
 // ============================================================
 // Configuration
 // ============================================================
 
-constexpr uint64_t NUM_EVENTS = 1'000'000'0;
+constexpr uint64_t NUM_EVENTS = 10'000'000;
 constexpr uint64_t SNAPSHOT_INTERVAL = 500'000;
 
 constexpr double INITIAL_PRICE = 100.0;
-
-// Price scaling.
-// 100.00 -> 10000
-constexpr uint64_t PRICE_SCALE = 100;
 
 // Event probabilities
 //
@@ -39,7 +36,7 @@ constexpr uint64_t PRICE_SCALE = 100;
 // MARKET             8%
 // AGGRESSIVE LIMIT  10%
 // PASSIVE LIMIT     69%
-//
+
 constexpr int CANCEL_END = 8;
 constexpr int MODIFY_END = 13;
 constexpr int MARKET_END = 21;
@@ -93,7 +90,7 @@ struct BenchmarkResult {
 };
 
 // ============================================================
-// Resting order tracker
+// Resting Order Tracker
 // ============================================================
 
 struct RestingOrderTracker {
@@ -122,6 +119,17 @@ struct RestingOrderTracker {
     return ids[dist(rng)];
   }
 
+  void add(Order *order) {
+
+    uint64_t id = order->orderId;
+
+    index[id] = ids.size();
+
+    ids.push_back(id);
+
+    orders[id] = order;
+  }
+
   Order *get(uint64_t orderId) {
 
     auto it = orders.find(orderId);
@@ -130,16 +138,6 @@ struct RestingOrderTracker {
       return nullptr;
 
     return it->second;
-  }
-
-  void add(Order *order) {
-
-    uint64_t id = order->orderId;
-
-    index[id] = ids.size();
-    ids.push_back(id);
-
-    orders[id] = order;
   }
 
   Order *remove(uint64_t orderId) {
@@ -162,6 +160,7 @@ struct RestingOrderTracker {
     ids.pop_back();
 
     index.erase(orderId);
+
     orders.erase(orderId);
 
     return order;
@@ -181,11 +180,13 @@ static void processTrades(std::vector<Trade *> &trades, MarketStats &stats,
       continue;
 
     stats.trades++;
+
     stats.tradedQuantity += trade->quantity;
 
-    /*
-     * Existing BUY was consumed.
-     */
+    // --------------------------------------------------------
+    // Existing BUY was consumed
+    // --------------------------------------------------------
+
     Order *buyOrder = restingOrders.get(trade->buyOrderId);
 
     if (buyOrder != nullptr && buyOrder->remQuantity == 0) {
@@ -195,9 +196,10 @@ static void processTrades(std::vector<Trade *> &trades, MarketStats &stats,
       delete buyOrder;
     }
 
-    /*
-     * Existing SELL was consumed.
-     */
+    // --------------------------------------------------------
+    // Existing SELL was consumed
+    // --------------------------------------------------------
+
     Order *sellOrder = restingOrders.get(trade->sellOrderId);
 
     if (sellOrder != nullptr && sellOrder->remQuantity == 0) {
@@ -251,9 +253,13 @@ static BenchmarkResult calculateResults(std::vector<uint64_t> &latencies,
       latencies.front(),
 
       percentile(latencies, 0.50),
+
       percentile(latencies, 0.90),
+
       percentile(latencies, 0.95),
+
       percentile(latencies, 0.99),
+
       percentile(latencies, 0.999),
 
       latencies.back(),
@@ -270,8 +276,11 @@ static BenchmarkResult calculateResults(std::vector<uint64_t> &latencies,
 static void printResults(const BenchmarkResult &result) {
 
   std::cout << "\n";
+
   std::cout << "----------------------------------------\n";
+
   std::cout << "Latency\n";
+
   std::cout << "----------------------------------------\n";
 
   std::cout << std::fixed << std::setprecision(3);
@@ -305,7 +314,21 @@ static void printResults(const BenchmarkResult &result) {
 
 int main() {
 
-  const std::string symbol = "AAPL";
+  // ==========================================================
+  // Instrument
+  // ==========================================================
+
+  /*
+   * Registry:
+   *
+   * 0 -> ALPHA
+   * 1 -> BETA
+   * ...
+   *
+   * Only the InstrumentId enters the matching path.
+   */
+
+  constexpr InstrumentId instrumentId = 0;
 
   MatchingEngine engine;
 
@@ -330,10 +353,10 @@ int main() {
   /*
    * Small price movement.
    *
-   * This is NOT the actual trade price.
-   * It represents the underlying market's
-   * evolving fair value.
+   * This represents the underlying
+   * market's evolving fair value.
    */
+
   std::normal_distribution<double> priceNoise(0.0, 0.035);
 
   constexpr double MEAN_REVERSION = 0.002;
@@ -343,24 +366,23 @@ int main() {
   // ==========================================================
 
   /*
-   * Most traders stay relatively close to
-   * fair value.
+   * Most traders stay relatively close
+   * to fair value.
    */
+
   std::normal_distribution<double> nearPriceDistance(0.0, 3.0);
 
   /*
-   * Occasionally somebody has a much lower/
-   * higher valuation.
+   * Occasionally somebody has a much
+   * lower/higher valuation.
    */
+
   std::uniform_int_distribution<int> farPriceDistance(10, 100);
 
   // ==========================================================
   // Quantity
   // ==========================================================
 
-  /*
-   * More small orders, fewer large orders.
-   */
   std::lognormal_distribution<double> quantityDistribution(2.0, 0.8);
 
   // ==========================================================
@@ -394,6 +416,7 @@ int main() {
    * 2.0 = active
    * 3.0 = very active
    */
+
   double activity = 1.0;
 
   uint64_t activityRemaining = 0;
@@ -410,6 +433,7 @@ int main() {
       return;
 
     std::cout << "\n";
+
     std::cout << "========================================\n";
 
     std::cout << "ORDER BOOK SNAPSHOT @ " << event + 1 << " EVENTS\n";
@@ -418,13 +442,18 @@ int main() {
 
     std::cout << std::fixed << std::setprecision(4);
 
-    std::cout << "Fair price     : " << fairPrice << "\n";
+    std::cout << "Instrument ID : " << instrumentId << "\n";
+
+    std::cout << "Instrument    : " << INSTRUMENT_REGISTRY[instrumentId]
+              << "\n";
+
+    std::cout << "Fair price    : " << fairPrice << "\n";
 
     std::cout << "Resting orders : " << restingOrders.size() << "\n";
 
     std::cout << "\n";
 
-    engine.printOrderBook(symbol);
+    engine.printOrderBook(instrumentId);
   };
 
   // ==========================================================
@@ -443,11 +472,6 @@ int main() {
     // Update fair price
     // ========================================================
 
-    /*
-     * Mean-reverting random walk.
-     *
-     * Price does not move violently every event.
-     */
     fairPrice += MEAN_REVERSION * (INITIAL_PRICE - fairPrice) + priceNoise(rng);
 
     fairPrice = std::max(1.0, fairPrice);
@@ -463,11 +487,14 @@ int main() {
     } else {
 
       /*
-       * Occasionally enter a high-activity regime.
+       * Occasionally enter a
+       * high-activity regime.
        */
+
       if (probability(rng) < 0.002) {
 
         activity = 2.0;
+
         activityRemaining = 500 + (rng() % 2000);
 
       } else {
@@ -487,6 +514,7 @@ int main() {
      *
      * More aggressive events.
      */
+
     if (activity > 1.0) {
 
       if (probability(rng) < 0.15) {
@@ -505,7 +533,7 @@ int main() {
 
       auto start = std::chrono::steady_clock::now();
 
-      auto [response, order] = engine.cancel(symbol, orderId);
+      auto [response, order] = engine.cancel(instrumentId, orderId);
 
       auto end = std::chrono::steady_clock::now();
 
@@ -514,6 +542,7 @@ int main() {
               .count());
 
       stats.events++;
+
       stats.cancels++;
 
       if (response.status == OrderStatus::CANCELLED) {
@@ -539,8 +568,10 @@ int main() {
       uint64_t orderId = restingOrders.randomId(rng);
 
       /*
-       * Modified price stays close to fair value.
+       * Modified price stays close
+       * to fair value.
        */
+
       double distance = std::abs(nearPriceDistance(rng));
 
       uint64_t newPrice;
@@ -557,6 +588,7 @@ int main() {
       /*
        * Quantity is also changed.
        */
+
       uint64_t newQuantity = std::max<uint64_t>(
           1, static_cast<uint64_t>(quantityDistribution(rng)));
 
@@ -565,7 +597,7 @@ int main() {
       auto start = std::chrono::steady_clock::now();
 
       auto [response, trades] =
-          engine.modify(symbol, orderId, newPrice, newQuantity);
+          engine.modify(instrumentId, orderId, newPrice, newQuantity);
 
       auto end = std::chrono::steady_clock::now();
 
@@ -574,6 +606,7 @@ int main() {
               .count());
 
       stats.events++;
+
       stats.modifies++;
 
       processTrades(trades, stats, restingOrders);
@@ -602,9 +635,10 @@ int main() {
       Side side = (probability(rng) < 0.5) ? Side::BUY : Side::SELL;
 
       /*
-       * Market orders have somewhat larger
-       * sizes than normal passive orders.
+       * Market orders have somewhat
+       * larger sizes.
        */
+
       uint64_t quantity = std::max<uint64_t>(
           1, static_cast<uint64_t>(quantityDistribution(rng) * 1.5));
 
@@ -615,7 +649,7 @@ int main() {
 
       auto start = std::chrono::steady_clock::now();
 
-      auto [response, trades] = engine.execute(symbol, order);
+      auto [response, trades] = engine.execute(instrumentId, order);
 
       auto end = std::chrono::steady_clock::now();
 
@@ -624,7 +658,9 @@ int main() {
               .count());
 
       stats.events++;
+
       stats.orders++;
+
       stats.marketOrders++;
 
       processTrades(trades, stats, restingOrders);
@@ -641,6 +677,10 @@ int main() {
 
         stats.cancelled++;
       }
+
+      /*
+       * Market orders never rest.
+       */
 
       delete order;
 
@@ -671,11 +711,10 @@ int main() {
     if (aggressive) {
 
       /*
-       * Aggressive trader wants execution.
-       *
-       * Put the limit price across the
-       * current fair value.
+       * Aggressive trader wants
+       * execution.
        */
+
       distance = std::abs(nearPriceDistance(rng));
 
       distance = std::max(distance, 0.5);
@@ -686,6 +725,7 @@ int main() {
        * 90% near market.
        * 10% far away.
        */
+
       if (probability(rng) < 0.90) {
 
         distance = std::abs(nearPriceDistance(rng));
@@ -704,13 +744,12 @@ int main() {
 
       /*
        * Aggressive BUY:
-       *
        * price above fair value
        *
        * Aggressive SELL:
-       *
        * price below fair value
        */
+
       if (side == Side::BUY) {
 
         price = static_cast<uint64_t>(fairPrice + distance);
@@ -727,6 +766,7 @@ int main() {
       /*
        * Passive liquidity.
        */
+
       if (side == Side::BUY) {
 
         price = static_cast<uint64_t>(std::max(1.0, fairPrice - distance));
@@ -744,7 +784,7 @@ int main() {
 
     auto start = std::chrono::steady_clock::now();
 
-    auto [response, trades] = engine.execute(symbol, order);
+    auto [response, trades] = engine.execute(instrumentId, order);
 
     auto end = std::chrono::steady_clock::now();
 
@@ -753,13 +793,16 @@ int main() {
             .count());
 
     stats.events++;
+
     stats.orders++;
+
     stats.limitOrders++;
 
     /*
-     * Incoming order may have consumed
-     * existing resting liquidity.
+     * Incoming order may have
+     * consumed existing liquidity.
      */
+
     processTrades(trades, stats, restingOrders);
 
     // ========================================================
@@ -784,6 +827,7 @@ int main() {
     if (response.status == OrderStatus::PARTIALLY_FILLED) {
 
       stats.partialFilled++;
+
       stats.resting++;
 
       restingOrders.add(order);
@@ -848,6 +892,11 @@ int main() {
 
   std::cout << "Events              : " << NUM_EVENTS << "\n";
 
+  std::cout << "Instrument ID       : " << instrumentId << "\n";
+
+  std::cout << "Instrument           : " << INSTRUMENT_REGISTRY[instrumentId]
+            << "\n";
+
   std::cout << "Simulation time     : " << totalSeconds << " sec\n";
 
   std::cout << "Simulation throughput : " << eventsPerSecond << " events/sec\n";
@@ -900,7 +949,7 @@ int main() {
   // Final book
   // ==========================================================
 
-  engine.printOrderBook(symbol);
+  engine.printOrderBook(instrumentId);
 
   return 0;
 }

@@ -637,81 +637,71 @@ The benchmark is primarily useful for A/B comparisons between engine implementat
 
 # 19. 10M Benchmark — `std::list + iterator`
 
-The current implementation was benchmarked with:
-
-```text
-Orders per benchmark : 10,000,000
-Symbol               : AAPL
-```
+The current implementation was benchmarked with 10,000,000 operations on instrument `ALPHA` (ID 0).
 
 ## Limit Order Matching
 
-```text
-Min latency   : 458 ns
-Average       : 613.200 ns
-P50 latency   : 584 ns
-P90 latency   : 625 ns
-P95 latency   : 667 ns
-P99 latency   : 750 ns
-P99.9 latency : 959 ns
-Max latency   : 5049833 ns
-
-Total time    : 17.234 sec
-Throughput    : 580250 ops/sec
-```
+| Metric | Result |
+| --- |---:|
+| Min latency | 208 ns |
+| Average latency | 332.148 ns |
+| P50 latency | 333 ns |
+| P90 latency | 334 ns |
+| P95 latency | 375 ns |
+| P99 latency | 417 ns |
+| P99.9 latency | 500 ns |
+| Max latency | 1,060,375 ns |
+| Total time | 8.957 sec |
+| Throughput | 1,116,412.691 ops/sec |
 
 ## Order Cancel
 
-```text
-Min latency   : 208 ns
-Average       : 358.769 ns
-P50 latency   : 334 ns
-P90 latency   : 375 ns
-P95 latency   : 375 ns
-P99 latency   : 458 ns
-P99.9 latency : 542 ns
-Max latency   : 4222292 ns
-
-Total time    : 11.945 sec
-Throughput    : 837147 ops/sec
-```
+| Metric | Result |
+| --- |---:|
+| Min latency | 83 ns |
+| Average latency | 192.726 ns |
+| P50 latency | 208 ns |
+| P90 latency | 209 ns |
+| P95 latency | 209 ns |
+| P99 latency | 250 ns |
+| P99.9 latency | 334 ns |
+| Max latency | 1,359,625 ns |
+| Total time | 5.922 sec |
+| Throughput | 1,688,549.768 ops/sec |
 
 ## Order Modify
 
-```text
-Min latency   : 750 ns
-Average       : 956.452 ns
-P50 latency   : 917 ns
-P90 latency   : 1000 ns
-P95 latency   : 1000 ns
-P99 latency   : 1083 ns
-P99.9 latency : 1375 ns
-Max latency   : 47147750 ns
-
-Total time    : 21.476 sec
-Throughput    : 465643 ops/sec
-```
+| Metric | Result |
+| --- |---:|
+| Min latency | 333 ns |
+| Average latency | 476.476 ns |
+| P50 latency | 459 ns |
+| P90 latency | 500 ns |
+| P95 latency | 500 ns |
+| P99 latency | 584 ns |
+| P99.9 latency | 709 ns |
+| Max latency | 2,274,625 ns |
+| Total time | 10.940 sec |
+| Throughput | 914,104.589 ops/sec |
 
 ## Market Order Matching
 
-```text
-Min latency   : 458 ns
-Average       : 610.447 ns
-P50 latency   : 584 ns
-P90 latency   : 625 ns
-P95 latency   : 667 ns
-P99 latency   : 708 ns
-P99.9 latency : 916 ns
-Max latency   : 6594375 ns
-
-Total time    : 17.212 sec
-Throughput    : 580976 ops/sec
-```
+| Metric | Result |
+| --- |---:|
+| Min latency | 208 ns |
+| Average latency | 337.402 ns |
+| P50 latency | 333 ns |
+| P90 latency | 375 ns |
+| P95 latency | 375 ns |
+| P99 latency | 417 ns |
+| P99.9 latency | 541 ns |
+| Max latency | 2,051,500 ns |
+| Total time | 8.871 sec |
+| Throughput | 1,127,273.579 ops/sec |
 
 ---
 
 # 20. `deque` vs `list + iterator`
-
 The previous implementation used:
 
 ```cpp
@@ -724,18 +714,18 @@ A 10M-operation comparison produced:
 
 | Operation | Metric | `deque + search` | `list + iterator` |
 |---|---:|---:|---:|
-| Limit | Average | 617.822 ns | **613.200 ns** |
-| Limit | P99 | 750 ns | **750 ns** |
-| Limit | P99.9 | 1000 ns | **959 ns** |
-| Cancel | Average | 426.427 ns | **358.769 ns** |
-| Cancel | P99 | 500 ns | **458 ns** |
-| Cancel | P99.9 | 625 ns | **542 ns** |
-| Modify | Average | 1076.476 ns | **956.452 ns** |
-| Modify | P99 | 1208 ns | **1083 ns** |
-| Modify | P99.9 | 1417 ns | **1375 ns** |
-| Market | Average | 627.838 ns | **610.447 ns** |
-| Market | P99 | 709 ns | **708 ns** |
-| Market | P99.9 | **834 ns** | 916 ns |
+| Limit | Average | 617.822 ns | ****613.200 ns**** |
+| Limit | P99 | 750 ns | ****750 ns**** |
+| Limit | P99.9 | 1000 ns | ****959 ns**** |
+| Cancel | Average | 426.427 ns | ****358.769 ns**** |
+| Cancel | P99 | 500 ns | ****458 ns**** |
+| Cancel | P99.9 | 625 ns | ****542 ns**** |
+| Modify | Average | 1076.476 ns | ****956.452 ns**** |
+| Modify | P99 | 1208 ns | ****1083 ns**** |
+| Modify | P99.9 | 1417 ns | ****1375 ns**** |
+| Market | Average | 627.838 ns | ****610.447 ns**** |
+| Market | P99 | 709 ns | ****708 ns**** |
+| Market | P99.9 | ****834 ns**** | 916 ns |
 
 The important observation is that the list implementation provides substantially better cancellation and modification latency without a significant degradation in normal matching latency.
 
@@ -759,50 +749,146 @@ For the current workload, `std::list + iterator` is therefore retained.
 
 # 21. Realistic Market Simulation
 
-A separate 10M-event simulation was used to evaluate behavior under a larger and more dynamic order book.
+A separate 10M-event simulation was used to evaluate the engine under a dynamic order-book workload.
 
-Results:
+| Metric | Result |
+| --- |---:|
+| Events | 10,000,000 |
+| Instrument | ALPHA (ID 0) |
+| Simulation time | 12.4924 sec |
+| Simulation throughput | 800,488.746 events/sec |
+| Min latency | 83 ns |
+| Average latency | 515.151 ns |
+| P50 latency | 334 ns |
+| P90 latency | 875 ns |
+| P95 latency | 1,125 ns |
+| P99 latency | 2,042 ns |
+| P99.9 latency | 4,959 ns |
+| Max latency | 160,373,500 ns |
 
-```text
-Events              : 10,000,000
+## Market Workload
 
-Orders              : 8,845,075
-Limit orders        : 7,634,119
-  Passive limits    : 6,120,144
-  Aggressive limits : 1,513,975
-Market orders       : 1,210,956
-Cancels             : 711,012
-Modifies            : 443,913
+| Metric | Count |
+| --- |---:|
+| Orders | 8,845,075 |
+| Limit orders | 7,634,119 |
+| Market orders | 1,210,956 |
+| Cancels | 711,012 |
+| Modifies | 443,913 |
+| Trades | 5,893,113 |
+| Traded quantity | 32,977,912 |
+| Filled orders | 2,770,892 |
+| Partial fills | 129,620 |
+| Cancelled orders | 711,012 |
+| Resting orders | 1,951,368 |
 
-Trades              : 5,893,113
-Traded quantity     : 32,977,912
+The simulation sustained approximately 800K events/sec with a median latency of 334 ns and P99 latency of approximately 2.04 µs. The maximum latency is treated as an OS/runtime outlier; percentile latency is more representative for evaluation.
 
-Filled orders       : 2,770,892
-Partial fills       : 129,620
-Cancelled orders    : 711,012
-Resting orders      : 1,951,368
-```
+---
 
-Latency:
+# 21.1 Multi-Instrument Simulation — SIM3
 
-```text
-Min latency   : 208 ns
-Average       : 1073.310 ns
-P50 latency   : 666 ns
-P90 latency   : 2250 ns
-P95 latency   : 2917 ns
-P99 latency   : 4917 ns
-P99.9 latency : 12958 ns
-Max latency   : 8042000 ns
-```
+SIM3 evaluates the engine across eight independent order books.
 
-Simulation throughput:
+| Metric | Result |
+| --- |---:|
+| Events | 10,000,000 |
+| Instruments | 8 |
+| Simulation time | 12.9127 sec |
+| Simulation throughput | 774,433 events/sec |
+| Min latency | 83 ns |
+| Average latency | 596.228 ns |
+| P50 latency | 334 ns |
+| P90 latency | 1,000 ns |
+| P95 latency | 1,375 ns |
+| P99 latency | 2,792 ns |
+| P99.9 latency | 5,958 ns |
+| Max latency | 164,966,875 ns |
 
-```text
-452,951 events/sec
-```
+## Market Workload
 
-The simulation maintained approximately 1.95M resting orders at the reported endpoint.
+| Metric | Count |
+| --- |---:|
+| Orders | 8,491,258 |
+| Limit orders | 7,603,914 |
+| Passive limits | 6,755,723 |
+| Aggressive limits | 848,191 |
+| Market orders | 887,344 |
+| Cancels | 886,826 |
+| Modifies | 621,916 |
+| Trades | 5,252,504 |
+| Traded quantity | 29,707,531 |
+| Filled orders | 2,434,936 |
+| Partial fills | 38,265 |
+| Cancelled orders | 886,834 |
+| Resting orders | 6,350,610 |
+
+## Per-Instrument Workload
+
+| Instrument | Events | Orders | Resting |
+| --- |---:|---:|---:|
+| ALPHA | 1,250,611 | 1,061,998 | 301,304 |
+| BETA | 1,248,125 | 1,059,231 | 223,282 |
+| GAMMA | 1,249,636 | 1,061,055 | 336,655 |
+| DELTA | 1,251,326 | 1,062,451 | 172,333 |
+| EPSILON | 1,249,606 | 1,061,139 | 356,844 |
+| ZETA | 1,248,976 | 1,060,754 | 261,720 |
+| ETA | 1,250,744 | 1,062,210 | 125,984 |
+| THETA | 1,250,976 | 1,062,420 | 321,311 |
+
+---
+
+# 21.2 Market Simulation — SIM4
+
+SIM4 provides a more complex eight-instrument workload with substantial resting liquidity.
+
+| Metric | Result |
+| --- |---:|
+| Events | 10,000,000 |
+| Instruments | 8 |
+| Simulation time | 12.6354 sec |
+| Simulation throughput | 791,428 events/sec |
+| Min latency | 42 ns |
+| Average latency | 543.311 ns |
+| P50 latency | 292 ns |
+| P90 latency | 875 ns |
+| P95 latency | 1,209 ns |
+| P99 latency | 2,667 ns |
+| P99.9 latency | 6,542 ns |
+| Max latency | 312,617,625 ns |
+
+## Market Workload
+
+| Metric | Count |
+| --- |---:|
+| Orders | 9,295,903 |
+| Limit orders | 8,066,369 |
+| Passive limits | 7,099,343 |
+| Aggressive limits | 967,026 |
+| Market orders | 1,229,534 |
+| Cancels | 241,659 |
+| Modifies | 462,373 |
+| Trades | 4,305,671 |
+| Traded quantity | 390,819,597 |
+| Filled orders | 4,319,955 |
+| Partial fills | 6 |
+| Cancelled orders | 241,659 |
+| Resting orders | 7,489,917 |
+
+## Per-Instrument Results
+
+| Instrument | Fair | Bid | Ask | Events | Orders | Resting |
+| --- |---:|---:|---:|---:|---:|---:|
+| ALPHA (ID 0) | 100.00 | 99.00 | 101.00 | 2,018,756 | 1,866,790 | 882,412 |
+| BETA (ID 1) | 250.00 | 249.00 | 251.00 | 1,615,701 | 1,518,883 | 837,739 |
+| GAMMA (ID 2) | 100.00 | 99.00 | 101.00 | 1,213,746 | 1,110,366 | 594,408 |
+| DELTA (ID 3) | 497.00 | 496.00 | 498.00 | 1,110,664 | 1,051,728 | 487,373 |
+| EPSILON (ID 4) | 100.00 | 99.00 | 101.00 | 908,812 | 822,733 | 461,823 |
+| ZETA (ID 5) | 150.00 | 149.00 | 151.00 | 1,415,573 | 1,319,877 | 684,030 |
+| ETA (ID 6) | 800.00 | 799.00 | 801.00 | 707,107 | 675,202 | 299,207 |
+| THETA (ID 7) | 100.00 | 99.00 | 101.00 | 1,009,641 | 930,324 | 487,287 |
+
+SIM4 sustained approximately 791K events/sec, with P50 latency of 292 ns, P99 latency of 2.667 µs, and P99.9 latency of 6.542 µs.
 
 ---
 
@@ -889,6 +975,6 @@ The matching engine should remain simple on the critical path.
 
 The current guiding principle is:
 
-> **Do not generalize unless it provides a measurable benefit.**
+> ****Do not generalize unless it provides a measurable benefit.****
 
 The matching engine is infrastructure for the larger SIMX exchange environment, so performance should ultimately be evaluated not only by individual operation latency but also by the number of complete exchange events the system can process per second.

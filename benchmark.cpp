@@ -5,8 +5,9 @@
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
-#include <string>
 #include <vector>
+
+using InstrumentId = uint16_t;
 
 struct BenchmarkResult {
   uint64_t minLatencyNs;
@@ -112,7 +113,7 @@ static void printResults(const std::string &name,
 // ============================================================
 
 static BenchmarkResult benchmarkLimitMatching(uint64_t numOrders,
-                                              const std::string &symbol) {
+                                              InstrumentId instrumentId) {
 
   MatchingEngine engine;
 
@@ -123,19 +124,26 @@ static BenchmarkResult benchmarkLimitMatching(uint64_t numOrders,
 
   for (uint64_t i = 0; i < numOrders; ++i) {
 
+    // --------------------------------------------------------
     // Resting BUY
+    // Setup - NOT measured
+    // --------------------------------------------------------
+
     Order *buy = new Order(2 * i, Side::BUY, OrderType::LIMIT, 100, 1, 2 * i);
 
-    engine.execute(symbol, buy);
+    engine.execute(instrumentId, buy);
 
+    // --------------------------------------------------------
     // Incoming SELL
+    // This is the operation being measured
+    // --------------------------------------------------------
+
     Order *sell =
         new Order(2 * i + 1, Side::SELL, OrderType::LIMIT, 100, 1, 2 * i + 1);
 
-    // Measure matching only
     auto start = std::chrono::steady_clock::now();
 
-    auto [response, trades] = engine.execute(symbol, sell);
+    auto [response, trades] = engine.execute(instrumentId, sell);
 
     auto end = std::chrono::steady_clock::now();
 
@@ -165,7 +173,7 @@ static BenchmarkResult benchmarkLimitMatching(uint64_t numOrders,
 // ============================================================
 
 static BenchmarkResult benchmarkCancel(uint64_t numOrders,
-                                       const std::string &symbol) {
+                                       InstrumentId instrumentId) {
 
   MatchingEngine engine;
 
@@ -176,23 +184,22 @@ static BenchmarkResult benchmarkCancel(uint64_t numOrders,
 
   for (uint64_t i = 0; i < numOrders; ++i) {
 
-    /*
-     * Create a resting order first.
-     *
-     * We don't measure this.
-     */
+    // --------------------------------------------------------
+    // Create resting order
+    // Setup - NOT measured
+    // --------------------------------------------------------
 
     Order *order = new Order(i, Side::BUY, OrderType::LIMIT, 100, 1, i);
 
-    engine.execute(symbol, order);
+    engine.execute(instrumentId, order);
 
-    /*
-     * Measure CANCEL only.
-     */
+    // --------------------------------------------------------
+    // Measure CANCEL only
+    // --------------------------------------------------------
 
     auto start = std::chrono::steady_clock::now();
 
-    auto [response, cancelledOrder] = engine.cancel(symbol, i);
+    auto [response, cancelledOrder] = engine.cancel(instrumentId, i);
 
     auto end = std::chrono::steady_clock::now();
 
@@ -202,10 +209,7 @@ static BenchmarkResult benchmarkCancel(uint64_t numOrders,
 
     latencies.push_back(latency);
 
-    /*
-     * cancel() returns the Order* so we own/delete it.
-     */
-
+    // cancel() returns ownership of the order
     delete cancelledOrder;
   }
 
@@ -223,7 +227,7 @@ static BenchmarkResult benchmarkCancel(uint64_t numOrders,
 // ============================================================
 
 static BenchmarkResult benchmarkModify(uint64_t numOrders,
-                                       const std::string &symbol) {
+                                       InstrumentId instrumentId) {
 
   MatchingEngine engine;
 
@@ -234,28 +238,26 @@ static BenchmarkResult benchmarkModify(uint64_t numOrders,
 
   for (uint64_t i = 0; i < numOrders; ++i) {
 
-    /*
-     * Create a resting order.
-     *
-     * This is setup and NOT measured.
-     */
+    // --------------------------------------------------------
+    // Create resting order
+    // Setup - NOT measured
+    // --------------------------------------------------------
 
     Order *order = new Order(i, Side::BUY, OrderType::LIMIT, 100, 1, i);
 
-    engine.execute(symbol, order);
+    engine.execute(instrumentId, order);
 
-    /*
-     * Modify:
-     *
-     * 100 -> 101
-     *
-     * There is no SELL at 101, so the modified
-     * order should simply rest at 101.
-     */
+    // --------------------------------------------------------
+    // Modify
+    //
+    // 100 -> 101
+    //
+    // There is no SELL at 101, so the order remains resting.
+    // --------------------------------------------------------
 
     auto start = std::chrono::steady_clock::now();
 
-    auto [response, trades] = engine.modify(symbol, i, 101, 1);
+    auto [response, trades] = engine.modify(instrumentId, i, 101, 1);
 
     auto end = std::chrono::steady_clock::now();
 
@@ -267,16 +269,13 @@ static BenchmarkResult benchmarkModify(uint64_t numOrders,
 
     cleanupTrades(trades);
 
-    /*
-     * Cancel the modified order so that:
-     *
-     * 1. The book doesn't grow.
-     * 2. We don't leave orders behind.
-     *
-     * This cancellation is NOT measured.
-     */
+    // --------------------------------------------------------
+    // Cleanup
+    //
+    // This cancellation is NOT measured.
+    // --------------------------------------------------------
 
-    auto [cancelResponse, cancelledOrder] = engine.cancel(symbol, i);
+    auto [cancelResponse, cancelledOrder] = engine.cancel(instrumentId, i);
 
     delete cancelledOrder;
   }
@@ -295,7 +294,7 @@ static BenchmarkResult benchmarkModify(uint64_t numOrders,
 // ============================================================
 
 static BenchmarkResult benchmarkMarketOrders(uint64_t numOrders,
-                                             const std::string &symbol) {
+                                             InstrumentId instrumentId) {
 
   MatchingEngine engine;
 
@@ -306,29 +305,25 @@ static BenchmarkResult benchmarkMarketOrders(uint64_t numOrders,
 
   for (uint64_t i = 0; i < numOrders; ++i) {
 
-    /*
-     * Create a resting ASK.
-     *
-     * Not measured.
-     */
+    // --------------------------------------------------------
+    // Create resting ASK
+    // Setup - NOT measured
+    // --------------------------------------------------------
 
     Order *sell = new Order(2 * i, Side::SELL, OrderType::LIMIT, 100, 1, 2 * i);
 
-    engine.execute(symbol, sell);
+    engine.execute(instrumentId, sell);
 
-    /*
-     * Incoming MARKET BUY.
-     *
-     * This should immediately match the ASK.
-     */
+    // --------------------------------------------------------
+    // Incoming MARKET BUY
+    // --------------------------------------------------------
 
-    Order *marketBuy = new Order(2 * i + 1, Side::BUY, OrderType::MARKET,
-                                 0, // ignored for market order
-                                 1, 2 * i + 1);
+    Order *marketBuy =
+        new Order(2 * i + 1, Side::BUY, OrderType::MARKET, 0, 1, 2 * i + 1);
 
     auto start = std::chrono::steady_clock::now();
 
-    auto [response, trades] = engine.execute(symbol, marketBuy);
+    auto [response, trades] = engine.execute(instrumentId, marketBuy);
 
     auto end = std::chrono::steady_clock::now();
 
@@ -359,21 +354,17 @@ static BenchmarkResult benchmarkMarketOrders(uint64_t numOrders,
 
 int main() {
 
-  /*
-   * Start smaller while developing.
-   *
-   * Once everything looks correct:
-   *
-   * 1'000'000
-   *
-   * Then:
-   *
-   * 10'000'000
-   */
+  constexpr uint64_t NUM_ORDERS = 10'000'000;
 
-  constexpr uint64_t NUM_ORDERS = 1'000'000'0;
+  // ----------------------------------------------------------
+  // Benchmark a single instrument.
+  //
+  // InstrumentId 0 corresponds to:
+  //
+  // INSTRUMENT_REGISTRY[0] -> "ALPHA"
+  // ----------------------------------------------------------
 
-  const std::string symbol = "AAPL";
+  constexpr InstrumentId instrumentId = 0;
 
   std::cout << "\n";
   std::cout << "========================================\n";
@@ -382,45 +373,40 @@ int main() {
 
   std::cout << "Orders per benchmark : " << NUM_ORDERS << "\n";
 
-  std::cout << "Symbol               : " << symbol << "\n";
+  std::cout << "Instrument ID        : " << instrumentId << "\n";
 
-  /*
-   * ----------------------------------------------------------
-   * LIMIT MATCH
-   * ----------------------------------------------------------
-   */
+  std::cout << "Instrument           : " << INSTRUMENT_REGISTRY[instrumentId]
+            << "\n";
 
-  auto limitResult = benchmarkLimitMatching(NUM_ORDERS, symbol);
+  // ----------------------------------------------------------
+  // LIMIT MATCH
+  // ----------------------------------------------------------
+
+  auto limitResult = benchmarkLimitMatching(NUM_ORDERS, instrumentId);
 
   printResults("LIMIT ORDER MATCHING", limitResult);
 
-  /*
-   * ----------------------------------------------------------
-   * CANCEL
-   * ----------------------------------------------------------
-   */
+  // ----------------------------------------------------------
+  // CANCEL
+  // ----------------------------------------------------------
 
-  auto cancelResult = benchmarkCancel(NUM_ORDERS, symbol);
+  auto cancelResult = benchmarkCancel(NUM_ORDERS, instrumentId);
 
   printResults("ORDER CANCEL", cancelResult);
 
-  /*
-   * ----------------------------------------------------------
-   * MODIFY
-   * ----------------------------------------------------------
-   */
+  // ----------------------------------------------------------
+  // MODIFY
+  // ----------------------------------------------------------
 
-  auto modifyResult = benchmarkModify(NUM_ORDERS, symbol);
+  auto modifyResult = benchmarkModify(NUM_ORDERS, instrumentId);
 
   printResults("ORDER MODIFY", modifyResult);
 
-  /*
-   * ----------------------------------------------------------
-   * MARKET ORDER
-   * ----------------------------------------------------------
-   */
+  // ----------------------------------------------------------
+  // MARKET ORDER
+  // ----------------------------------------------------------
 
-  auto marketResult = benchmarkMarketOrders(NUM_ORDERS, symbol);
+  auto marketResult = benchmarkMarketOrders(NUM_ORDERS, instrumentId);
 
   printResults("MARKET ORDER MATCHING", marketResult);
 

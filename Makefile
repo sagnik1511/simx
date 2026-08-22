@@ -1,6 +1,6 @@
 CXX := g++
 
-CXXFLAGS := -std=c++17 -Wall -Wextra -O2 -Iinclude
+CXXFLAGS := -std=c++17 -Wall -Wextra -O2 -I. -Isimx/include
 
 SRC := $(wildcard simx/src/*.cpp)
 
@@ -13,17 +13,19 @@ BIN_DIR := bin
 # ------------------------------------------------------------
 # Generic build
 #
-# make test
-# make benchmark
-# make sim
+# Root source:
+#   make benchmark
+#   benchmark.cpp -> bin/benchmark
 #
-# test.cpp      -> bin/test
-# benchmark.cpp -> bin/benchmark
-# sim.cpp       -> bin/sim
+# Nested source:
+#   make sims/sim
+#   sims/sim.cpp -> bin/sims/sim
+#
+# The target path is preserved under bin/
 # ------------------------------------------------------------
 
 %: %.cpp $(SRC)
-	@mkdir -p $(BIN_DIR)
+	@mkdir -p $(BIN_DIR)/$(dir $@)
 	$(CXX) $(CXXFLAGS) $(SRC) $< -o $(BIN_DIR)/$@
 
 
@@ -32,7 +34,7 @@ BIN_DIR := bin
 #
 # make run-test
 # make run-benchmark
-# make run-sim
+# make run-sims/sim
 # ------------------------------------------------------------
 
 run-%: %

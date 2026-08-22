@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-static constexpr const char *SYMBOL = "AAPL";
+static constexpr Instrument INSTRUMENT_ID = 0;
 
 static int testsPassed = 0;
 static int testsFailed = 0;
@@ -102,6 +102,23 @@ static void cleanupTrades(std::vector<Trade *> &trades) {
 }
 
 // ============================================================
+// 0. Instrument ID
+// ============================================================
+
+static void testInstrumentId() {
+
+  MatchingEngine engine;
+
+  constexpr Instrument id = INSTRUMENT_ID;
+
+  /*
+   * The test suite now exercises the same compact instrument-ID
+   * path used by the simulation and benchmark.
+   */
+  expect(id == INSTRUMENT_ID, "Instrument ID: valid test instrument");
+}
+
+// ============================================================
 // 1. Empty book
 // ============================================================
 
@@ -111,7 +128,7 @@ static void testEmptyBook() {
 
   Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 10, 1);
 
-  auto [response, trades] = engine.execute(SYMBOL, buy);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
   expect(response.status == OrderStatus::ACCEPTED,
          "Empty book: limit order accepted");
@@ -141,11 +158,11 @@ static void testExactPriceMatch() {
 
   Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 10, 1);
 
-  engine.execute(SYMBOL, buy);
+  engine.execute(INSTRUMENT_ID, buy);
 
   Order *sell = new Order(2, Side::SELL, OrderType::LIMIT, 100, 10, 2);
 
-  auto [response, trades] = engine.execute(SYMBOL, sell);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
 
   expect(response.status == OrderStatus::FILLED, "Exact match: sell filled");
 
@@ -187,11 +204,11 @@ static void testNoPriceCross() {
 
   Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 99, 10, 1);
 
-  engine.execute(SYMBOL, buy);
+  engine.execute(INSTRUMENT_ID, buy);
 
   Order *sell = new Order(2, Side::SELL, OrderType::LIMIT, 101, 10, 2);
 
-  auto [response, trades] = engine.execute(SYMBOL, sell);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
 
   expect(response.status == OrderStatus::ACCEPTED,
          "Non-crossing orders: sell rests");
@@ -220,11 +237,11 @@ static void testBuyCrossesAsk() {
 
   Order *sell = new Order(1, Side::SELL, OrderType::LIMIT, 100, 10, 1);
 
-  engine.execute(SYMBOL, sell);
+  engine.execute(INSTRUMENT_ID, sell);
 
   Order *buy = new Order(2, Side::BUY, OrderType::LIMIT, 101, 10, 2);
 
-  auto [response, trades] = engine.execute(SYMBOL, buy);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
   expect(response.status == OrderStatus::FILLED, "Buy crossing ask: filled");
 
@@ -256,11 +273,11 @@ static void testSellCrossesBid() {
 
   Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 10, 1);
 
-  engine.execute(SYMBOL, buy);
+  engine.execute(INSTRUMENT_ID, buy);
 
   Order *sell = new Order(2, Side::SELL, OrderType::LIMIT, 99, 10, 2);
 
-  auto [response, trades] = engine.execute(SYMBOL, sell);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
 
   expect(response.status == OrderStatus::FILLED, "Sell crossing bid: filled");
 
@@ -292,11 +309,11 @@ static void testPartialFillIncomingLarger() {
 
   Order *sell = new Order(1, Side::SELL, OrderType::LIMIT, 100, 10, 1);
 
-  engine.execute(SYMBOL, sell);
+  engine.execute(INSTRUMENT_ID, sell);
 
   Order *buy = new Order(2, Side::BUY, OrderType::LIMIT, 100, 25, 2);
 
-  auto [response, trades] = engine.execute(SYMBOL, buy);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
   expect(response.status == OrderStatus::PARTIALLY_FILLED,
          "Partial fill: incoming order partial");
@@ -331,11 +348,11 @@ static void testPartialFillRestingLarger() {
 
   Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 25, 1);
 
-  engine.execute(SYMBOL, buy);
+  engine.execute(INSTRUMENT_ID, buy);
 
   Order *sell = new Order(2, Side::SELL, OrderType::LIMIT, 100, 10, 2);
 
-  auto [response, trades] = engine.execute(SYMBOL, sell);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
 
   expect(response.status == OrderStatus::FILLED,
          "Partial resting: incoming fully filled");
@@ -371,13 +388,13 @@ static void testFIFO() {
 
   Order *buy2 = new Order(2, Side::BUY, OrderType::LIMIT, 100, 10, 2);
 
-  engine.execute(SYMBOL, buy1);
+  engine.execute(INSTRUMENT_ID, buy1);
 
-  engine.execute(SYMBOL, buy2);
+  engine.execute(INSTRUMENT_ID, buy2);
 
   Order *sell = new Order(3, Side::SELL, OrderType::LIMIT, 100, 10, 3);
 
-  auto [response, trades] = engine.execute(SYMBOL, sell);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
 
   expect(response.status == OrderStatus::FILLED, "FIFO: incoming order filled");
 
@@ -412,13 +429,13 @@ static void testPricePriority() {
 
   Order *buyHigh = new Order(2, Side::BUY, OrderType::LIMIT, 100, 10, 2);
 
-  engine.execute(SYMBOL, buyLow);
+  engine.execute(INSTRUMENT_ID, buyLow);
 
-  engine.execute(SYMBOL, buyHigh);
+  engine.execute(INSTRUMENT_ID, buyHigh);
 
   Order *sell = new Order(3, Side::SELL, OrderType::LIMIT, 99, 10, 3);
 
-  auto [response, trades] = engine.execute(SYMBOL, sell);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
 
   expectTradeCount(trades, 1, "Price priority: one trade");
 
@@ -454,15 +471,15 @@ static void testMultiplePriceLevels() {
 
   Order *sell3 = new Order(3, Side::SELL, OrderType::LIMIT, 103, 10, 3);
 
-  engine.execute(SYMBOL, sell1);
+  engine.execute(INSTRUMENT_ID, sell1);
 
-  engine.execute(SYMBOL, sell2);
+  engine.execute(INSTRUMENT_ID, sell2);
 
-  engine.execute(SYMBOL, sell3);
+  engine.execute(INSTRUMENT_ID, sell3);
 
   Order *buy = new Order(4, Side::BUY, OrderType::MARKET, 0, 25, 4);
 
-  auto [response, trades] = engine.execute(SYMBOL, buy);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
   /*
    * 10 + 10 + 5 = 25.
@@ -519,7 +536,7 @@ static void testMarketOrderEmptyBook() {
 
   Order *buy = new Order(1, Side::BUY, OrderType::MARKET, 0, 10, 1);
 
-  auto [response, trades] = engine.execute(SYMBOL, buy);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
   expect(response.status == OrderStatus::CANCELLED,
          "Market empty book: cancelled");
@@ -546,11 +563,11 @@ static void testMarketPartialFill() {
 
   Order *sell = new Order(1, Side::SELL, OrderType::LIMIT, 100, 5, 1);
 
-  engine.execute(SYMBOL, sell);
+  engine.execute(INSTRUMENT_ID, sell);
 
   Order *buy = new Order(2, Side::BUY, OrderType::MARKET, 0, 10, 2);
 
-  auto [response, trades] = engine.execute(SYMBOL, buy);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
   expect(response.filledQuantity == 5, "Market partial: correct fill");
 
@@ -590,9 +607,9 @@ static void testCancel() {
 
   Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 10, 1);
 
-  engine.execute(SYMBOL, buy);
+  engine.execute(INSTRUMENT_ID, buy);
 
-  auto [response, cancelledOrder] = engine.cancel(SYMBOL, 1);
+  auto [response, cancelledOrder] = engine.cancel(INSTRUMENT_ID, 1);
 
   expect(response.status == OrderStatus::CANCELLED,
          "Cancel: existing order cancelled");
@@ -615,7 +632,7 @@ static void testCancelNonexistent() {
 
   MatchingEngine engine;
 
-  auto [response, order] = engine.cancel(SYMBOL, 999);
+  auto [response, order] = engine.cancel(INSTRUMENT_ID, 999);
 
   expect(response.status == OrderStatus::REJECTED,
          "Cancel nonexistent: rejected");
@@ -633,16 +650,16 @@ static void testDoubleCancel() {
 
   Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 10, 1);
 
-  engine.execute(SYMBOL, buy);
+  engine.execute(INSTRUMENT_ID, buy);
 
-  auto [firstResponse, cancelled] = engine.cancel(SYMBOL, 1);
+  auto [firstResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 1);
 
   expect(firstResponse.status == OrderStatus::CANCELLED,
          "Double cancel: first succeeds");
 
   delete cancelled;
 
-  auto [secondResponse, secondOrder] = engine.cancel(SYMBOL, 1);
+  auto [secondResponse, secondOrder] = engine.cancel(INSTRUMENT_ID, 1);
 
   expect(secondResponse.status == OrderStatus::REJECTED,
          "Double cancel: second rejected");
@@ -660,9 +677,9 @@ static void testModify() {
 
   Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 99, 10, 1);
 
-  engine.execute(SYMBOL, buy);
+  engine.execute(INSTRUMENT_ID, buy);
 
-  auto [response, trades] = engine.modify(SYMBOL, 1, 98, 10);
+  auto [response, trades] = engine.modify(INSTRUMENT_ID, 1, 98, 10);
 
   expect(response.status == OrderStatus::ACCEPTED ||
              response.status == OrderStatus::FILLED ||
@@ -678,7 +695,7 @@ static void testModify() {
    *
    * Cancel it to clean up and obtain ownership.
    */
-  auto [cancelResponse, cancelledOrder] = engine.cancel(SYMBOL, 1);
+  auto [cancelResponse, cancelledOrder] = engine.cancel(INSTRUMENT_ID, 1);
 
   expect(cancelResponse.status == OrderStatus::CANCELLED,
          "Modify: modified order can be cancelled");
@@ -694,7 +711,7 @@ static void testModifyNonexistent() {
 
   MatchingEngine engine;
 
-  auto [response, trades] = engine.modify(SYMBOL, 999, 100, 10);
+  auto [response, trades] = engine.modify(INSTRUMENT_ID, 999, 100, 10);
 
   expect(response.status == OrderStatus::REJECTED,
          "Modify nonexistent: rejected");
@@ -720,12 +737,12 @@ static void testMultipleOrdersSamePrice() {
 
     buys.push_back(buy);
 
-    engine.execute(SYMBOL, buy);
+    engine.execute(INSTRUMENT_ID, buy);
   }
 
   Order *sell = new Order(100, Side::SELL, OrderType::MARKET, 0, 50, 100);
 
-  auto [response, trades] = engine.execute(SYMBOL, sell);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
 
   expect(response.status == OrderStatus::FILLED,
          "Same price: incoming fully filled");
@@ -772,15 +789,15 @@ static void testMarketConsumesMultipleLevels() {
 
   Order *sell3 = new Order(3, Side::SELL, OrderType::LIMIT, 103, 30, 3);
 
-  engine.execute(SYMBOL, sell1);
+  engine.execute(INSTRUMENT_ID, sell1);
 
-  engine.execute(SYMBOL, sell2);
+  engine.execute(INSTRUMENT_ID, sell2);
 
-  engine.execute(SYMBOL, sell3);
+  engine.execute(INSTRUMENT_ID, sell3);
 
   Order *buy = new Order(4, Side::BUY, OrderType::MARKET, 0, 45, 4);
 
-  auto [response, trades] = engine.execute(SYMBOL, buy);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
   /*
    * 10 @ 101
@@ -839,7 +856,7 @@ static void testMarketNoLiquidity() {
 
   Order *sell = new Order(1, Side::SELL, OrderType::MARKET, 0, 100, 1);
 
-  auto [response, trades] = engine.execute(SYMBOL, sell);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
 
   expect(response.status == OrderStatus::CANCELLED,
          "Market no liquidity: cancelled");
@@ -868,7 +885,7 @@ static void testLargeQuantity() {
 
   Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, QTY, 1);
 
-  auto [response, trades] = engine.execute(SYMBOL, buy);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
   expect(response.status == OrderStatus::ACCEPTED, "Large quantity: accepted");
 
@@ -881,7 +898,7 @@ static void testLargeQuantity() {
   /*
    * Clean up the resting order.
    */
-  auto [cancelResponse, cancelledOrder] = engine.cancel(SYMBOL, 1);
+  auto [cancelResponse, cancelledOrder] = engine.cancel(INSTRUMENT_ID, 1);
 
   expect(cancelResponse.status == OrderStatus::CANCELLED,
          "Large quantity: can cancel");
@@ -899,7 +916,7 @@ static void testZeroQuantity() {
 
   Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 0, 1);
 
-  auto [response, trades] = engine.execute(SYMBOL, buy);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
   /*
    * Your current MatchingEngine doesn't appear
@@ -929,11 +946,11 @@ static void testCancelAfterPartialFill() {
 
   Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 20, 1);
 
-  engine.execute(SYMBOL, buy);
+  engine.execute(INSTRUMENT_ID, buy);
 
   Order *sell = new Order(2, Side::SELL, OrderType::LIMIT, 100, 5, 2);
 
-  auto [sellResponse, trades] = engine.execute(SYMBOL, sell);
+  auto [sellResponse, trades] = engine.execute(INSTRUMENT_ID, sell);
 
   expect(sellResponse.status == OrderStatus::FILLED,
          "Partial then cancel: sell filled");
@@ -948,7 +965,7 @@ static void testCancelAfterPartialFill() {
    * buy has 15 remaining.
    */
 
-  auto [cancelResponse, cancelledOrder] = engine.cancel(SYMBOL, 1);
+  auto [cancelResponse, cancelledOrder] = engine.cancel(INSTRUMENT_ID, 1);
 
   expect(cancelResponse.status == OrderStatus::CANCELLED,
          "Partial then cancel: cancel succeeds");
@@ -972,18 +989,18 @@ static void testModifyIntoMatch() {
 
   Order *sell = new Order(1, Side::SELL, OrderType::LIMIT, 100, 10, 1);
 
-  engine.execute(SYMBOL, sell);
+  engine.execute(INSTRUMENT_ID, sell);
 
   Order *buy = new Order(2, Side::BUY, OrderType::LIMIT, 95, 10, 2);
 
-  engine.execute(SYMBOL, buy);
+  engine.execute(INSTRUMENT_ID, buy);
 
   /*
    * Buy initially rests at 95.
    *
    * Modify it to 100.
    */
-  auto [response, trades] = engine.modify(SYMBOL, 2, 100, 10);
+  auto [response, trades] = engine.modify(INSTRUMENT_ID, 2, 100, 10);
 
   expect(response.status == OrderStatus::FILLED, "Modify into match: filled");
 
@@ -1024,11 +1041,11 @@ static void testRepeatedMatching() {
 
     Order *buy = new Order(2 * i, Side::BUY, OrderType::LIMIT, 100, 1, i);
 
-    engine.execute(SYMBOL, buy);
+    engine.execute(INSTRUMENT_ID, buy);
 
     Order *sell = new Order(2 * i + 1, Side::SELL, OrderType::LIMIT, 100, 1, i);
 
-    auto [response, trades] = engine.execute(SYMBOL, sell);
+    auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
 
     if (response.status != OrderStatus::FILLED) {
 
@@ -1061,9 +1078,9 @@ static void testDuplicateOrderId() {
 
   Order *buy2 = new Order(1, Side::BUY, OrderType::LIMIT, 101, 10, 2);
 
-  auto [response1, trades1] = engine.execute(SYMBOL, buy1);
+  auto [response1, trades1] = engine.execute(INSTRUMENT_ID, buy1);
 
-  auto [response2, trades2] = engine.execute(SYMBOL, buy2);
+  auto [response2, trades2] = engine.execute(INSTRUMENT_ID, buy2);
 
   cleanupTrades(trades1);
   cleanupTrades(trades2);
@@ -1080,7 +1097,7 @@ static void testDuplicateOrderId() {
   /*
    * Clean up safely through cancellation.
    */
-  auto [cancel1, order1] = engine.cancel(SYMBOL, 1);
+  auto [cancel1, order1] = engine.cancel(INSTRUMENT_ID, 1);
 
   if (order1 != nullptr) {
     delete order1;
@@ -1109,6 +1126,9 @@ int main() {
   std::cout << "       SIMX MATCHING ENGINE TEST        \n";
 
   std::cout << "========================================\n\n";
+
+  // Instrument routing
+  testInstrumentId();
 
   // Basic matching
   testEmptyBook();

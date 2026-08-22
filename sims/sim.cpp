@@ -6,9 +6,9 @@
 #include <iomanip>
 #include <iostream>
 #include <random>
-#include <string>
-#include <unordered_map>
 #include <vector>
+
+using InstrumentId = uint16_t;
 
 // ============================================================
 // Statistics
@@ -71,6 +71,7 @@ struct BenchmarkResult {
 // orders:
 //     orderId -> Order*
 //     Allows O(1) access to the actual order.
+//
 // ============================================================
 
 struct RestingOrderTracker {
@@ -136,6 +137,7 @@ struct RestingOrderTracker {
     /*
      * Move last element into removed position.
      */
+
     ids[removeIndex] = lastId;
 
     index[lastId] = removeIndex;
@@ -159,6 +161,7 @@ struct RestingOrderTracker {
 //
 // This keeps the simulator's resting-order tracker in sync
 // with the actual matching engine.
+//
 // ============================================================
 
 static void processTrades(std::vector<Trade *> &trades, MarketStats &stats,
@@ -319,11 +322,19 @@ int main() {
   // Configuration
   // ==========================================================
 
-  constexpr uint64_t NUM_EVENTS = 1'000'000'0;
+  constexpr uint64_t NUM_EVENTS = 10'000'000;
 
   constexpr uint64_t SNAPSHOT_INTERVAL = 500'000;
 
-  const std::string symbol = "AAPL";
+  /*
+   * Instrument 0 corresponds to:
+   *
+   * INSTRUMENT_REGISTRY[0]
+   *
+   * For your current registry this is ALPHA.
+   */
+
+  constexpr InstrumentId instrumentId = 0;
 
   // ==========================================================
   // Engine
@@ -388,9 +399,14 @@ int main() {
 
     std::cout << "========================================\n";
 
+    std::cout << "Instrument ID : " << instrumentId << "\n";
+
+    std::cout << "Instrument    : " << INSTRUMENT_REGISTRY[instrumentId]
+              << "\n";
+
     std::cout << "Resting orders : " << restingOrders.size() << "\n";
 
-    engine.printOrderBook(symbol);
+    engine.printOrderBook(instrumentId);
   };
 
   // ==========================================================
@@ -417,7 +433,7 @@ int main() {
 
       auto start = std::chrono::steady_clock::now();
 
-      auto [response, order] = engine.cancel(symbol, orderId);
+      auto [response, order] = engine.cancel(instrumentId, orderId);
 
       auto end = std::chrono::steady_clock::now();
 
@@ -438,12 +454,14 @@ int main() {
         /*
          * Remove from simulator.
          */
+
         restingOrders.remove(orderId);
 
         /*
          * cancel() returns ownership
          * of the removed order.
          */
+
         delete order;
       }
 
@@ -473,7 +491,8 @@ int main() {
 
       auto start = std::chrono::steady_clock::now();
 
-      auto [response, trades] = engine.modify(symbol, orderId, newPrice, 1);
+      auto [response, trades] =
+          engine.modify(instrumentId, orderId, newPrice, 1);
 
       auto end = std::chrono::steady_clock::now();
 
@@ -488,9 +507,10 @@ int main() {
       stats.modifies++;
 
       /*
-       * Modified order may execute against
-       * another resting order.
+       * Modified order may execute
+       * against another resting order.
        */
+
       processTrades(trades, stats, restingOrders);
 
       if (response.status == OrderStatus::FILLED) {
@@ -498,9 +518,10 @@ int main() {
         stats.filled++;
 
         /*
-         * The modified order is no longer
-         * resting.
+         * The modified order is
+         * no longer resting.
          */
+
         Order *order = restingOrders.remove(orderId);
 
         if (order != nullptr)
@@ -527,7 +548,7 @@ int main() {
 
       auto start = std::chrono::steady_clock::now();
 
-      auto [response, trades] = engine.execute(symbol, order);
+      auto [response, trades] = engine.execute(instrumentId, order);
 
       auto end = std::chrono::steady_clock::now();
 
@@ -544,9 +565,10 @@ int main() {
       stats.marketOrders++;
 
       /*
-       * Market order can consume multiple
-       * resting orders.
+       * Market order can consume
+       * multiple resting orders.
        */
+
       processTrades(trades, stats, restingOrders);
 
       if (response.status == OrderStatus::FILLED) {
@@ -565,6 +587,7 @@ int main() {
       /*
        * Market orders never rest.
        */
+
       delete order;
 
       printSnapshot(event);
@@ -598,7 +621,7 @@ int main() {
 
     auto start = std::chrono::steady_clock::now();
 
-    auto [response, trades] = engine.execute(symbol, order);
+    auto [response, trades] = engine.execute(instrumentId, order);
 
     auto end = std::chrono::steady_clock::now();
 
@@ -618,6 +641,7 @@ int main() {
      * Incoming limit order can consume
      * existing resting orders.
      */
+
     processTrades(trades, stats, restingOrders);
 
     // --------------------------------------------------------
@@ -631,6 +655,7 @@ int main() {
       /*
        * Incoming order never rested.
        */
+
       delete order;
 
       printSnapshot(event);
@@ -651,6 +676,7 @@ int main() {
       /*
        * Engine still contains the Order*.
        */
+
       restingOrders.add(order);
 
       printSnapshot(event);
@@ -670,6 +696,7 @@ int main() {
        * Engine now owns the active
        * order-book reference.
        */
+
       restingOrders.add(order);
 
       printSnapshot(event);
@@ -680,6 +707,7 @@ int main() {
     /*
      * Anything else isn't resting.
      */
+
     delete order;
 
     printSnapshot(event);
@@ -719,6 +747,11 @@ int main() {
   std::cout << "========================================\n";
 
   std::cout << "Events              : " << NUM_EVENTS << "\n";
+
+  std::cout << "Instrument ID       : " << instrumentId << "\n";
+
+  std::cout << "Instrument           : " << INSTRUMENT_REGISTRY[instrumentId]
+            << "\n";
 
   std::cout << "Simulation time     : " << totalSeconds << " sec\n";
 
@@ -768,7 +801,7 @@ int main() {
   // Final order book
   // ==========================================================
 
-  engine.printOrderBook(symbol);
+  engine.printOrderBook(instrumentId);
 
   return 0;
 }

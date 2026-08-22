@@ -15,12 +15,12 @@ enum class OrderType { LIMIT = 0, MARKET = 1 };
 struct Order {
 
   uint64_t orderId;
+  Side side;
   OrderType orderType;
   uint64_t price;
   uint64_t quantity;
   uint64_t remQuantity;
   uint64_t ts;
-  Side side;
 
   Order(uint64_t orderId, Side side, OrderType orderType, uint64_t price,
         uint64_t quantity, uint64_t ts)

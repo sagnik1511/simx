@@ -290,11 +290,10 @@ MatchingEngine::execute(const Instrument &symbol, Order *order) {
 
   // Market orders are cancelled if they are not filled immediately
   if (order->orderType == OrderType::MARKET && response.filledQuantity == 0) {
-
     response.status = OrderStatus::REJECTED;
   } else if (response.filledQuantity == order->quantity) {
     response.status = OrderStatus::FILLED;
-  } else if (response.remainingQuantity > 0) {
+  } else if (response.filledQuantity > 0 && response.remainingQuantity > 0) {
     response.status = OrderStatus::PARTIALLY_FILLED;
   }
 

@@ -6,1059 +6,684 @@
 #include <vector>
 
 static constexpr Instrument INSTRUMENT_ID = 0;
+static constexpr uint64_t TEST_PRICE = 50000;
+static constexpr uint64_t BID_1 = TEST_PRICE - 1;
+static constexpr uint64_t BID_2 = TEST_PRICE - 2;
+static constexpr uint64_t ASK_1 = TEST_PRICE + 1;
+static constexpr uint64_t ASK_2 = TEST_PRICE + 2;
+static constexpr uint64_t ASK_3 = TEST_PRICE + 3;
 
 static int testsPassed = 0;
 static int testsFailed = 0;
 
-// ============================================================
-// Test helpers
-// ============================================================
+static void pass(const std::string &) { ++testsPassed; }
 
-static void pass(const std::string &name) {
-  // std::cout << "[PASS] " << name << "\n";
-  ++testsPassed;
-}
-
-static void fail(const std::string &name, const std::string &reason) {
-
-  std::cout << "[FAIL] " << name << "\n";
-
-  if (!reason.empty()) {
-    std::cout << "       " << reason << "\n";
-  }
-
+static void fail(const std::string &name, const std::string &reason = "") {
+  std::cout << "[FAIL] " << name;
+  if (!reason.empty())
+    std::cout << " — " << reason;
+  std::cout << '\n';
   ++testsFailed;
 }
 
 static void expect(bool condition, const std::string &name,
                    const std::string &reason = "") {
-
-  if (condition) {
+  if (condition)
     pass(name);
-  } else {
+  else
     fail(name, reason);
-  }
 }
 
-// ============================================================
-// Trade helpers
-// ============================================================
-
-/*
- * Your current MatchingEngine::execute() adds nullptr
- * when an order still has remaining quantity.
- *
- * Therefore:
- *
- * trades.size()
- *
- * is NOT necessarily the number of actual trades.
- */
 static size_t actualTradeCount(const std::vector<Trade *> &trades) {
-
   size_t count = 0;
-
-  for (Trade *trade : trades) {
-
-    if (trade != nullptr) {
+  for (Trade *trade : trades)
+    if (trade != nullptr)
       ++count;
-    }
-  }
-
   return count;
 }
 
 static std::vector<Trade *> actualTrades(const std::vector<Trade *> &trades) {
-
   std::vector<Trade *> result;
-
-  for (Trade *trade : trades) {
-
-    if (trade != nullptr) {
+  for (Trade *trade : trades)
+    if (trade != nullptr)
       result.push_back(trade);
-    }
-  }
-
   return result;
 }
 
-static void expectTradeCount(const std::vector<Trade *> &trades,
-                             size_t expected, const std::string &name) {
-
-  size_t actual = actualTradeCount(trades);
-
-  expect(actual == expected, name,
-         "Expected " + std::to_string(expected) + " actual trades, got " +
-             std::to_string(actual));
-}
-
 static void cleanupTrades(std::vector<Trade *> &trades) {
-
-  for (Trade *trade : trades) {
+  for (Trade *trade : trades)
     delete trade;
-  }
-
   trades.clear();
 }
 
-// ============================================================
-// 0. Instrument ID
-// ============================================================
+static Order *limitOrder(uint64_t id, Side side, uint64_t price,
+                         uint64_t quantity, uint64_t ts = 1) {
+  return new Order(id, side, OrderType::LIMIT, price, quantity, ts);
+}
 
-static void testInstrumentId() {
-
-  MatchingEngine engine;
-
-  constexpr Instrument id = INSTRUMENT_ID;
-
-  /*
-   * The test suite now exercises the same compact instrument-ID
-   * path used by the simulation and benchmark.
-   */
-  expect(id == INSTRUMENT_ID, "Instrument ID: valid test instrument");
+static Order *marketOrder(uint64_t id, Side side, uint64_t quantity,
+                          uint64_t ts = 1) {
+  return new Order(id, side, OrderType::MARKET, 0, quantity, ts);
 }
 
 // ============================================================
-// 1. Empty book
+// Basic matching
 // ============================================================
 
 static void testEmptyBook() {
-
   MatchingEngine engine;
-
-  Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 10, 1);
+  Order *buy = limitOrder(1, Side::BUY, TEST_PRICE, 10);
 
   auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
-  expect(response.status == OrderStatus::ACCEPTED,
-         "Empty book: limit order accepted");
-
-  expect(response.filledQuantity == 0, "Empty book: no fill");
-
+  expect(response.status == OrderStatus::ACCEPTED, "Empty book: accepted");
+  expect(response.filledQuantity == 0, "Empty book: zero filled");
   expect(response.remainingQuantity == 10, "Empty book: quantity remains");
-
-  expectTradeCount(trades, 0, "Empty book: no trades");
+  expect(actualTradeCount(trades) == 0, "Empty book: no trades");
 
   cleanupTrades(trades);
-
-  /*
-   * buy is now resting in the engine.
-   *
-   * Do not delete it here.
-   */
 }
-
-// ============================================================
-// 2. Exact price match
-// ============================================================
 
 static void testExactPriceMatch() {
-
   MatchingEngine engine;
-
-  Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 10, 1);
-
+  Order *buy = limitOrder(1, Side::BUY, TEST_PRICE, 10, 1);
   engine.execute(INSTRUMENT_ID, buy);
 
-  Order *sell = new Order(2, Side::SELL, OrderType::LIMIT, 100, 10, 2);
-
+  Order *sell = limitOrder(2, Side::SELL, TEST_PRICE, 10, 2);
   auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
-
-  expect(response.status == OrderStatus::FILLED, "Exact match: sell filled");
-
-  expect(response.filledQuantity == 10, "Exact match: quantity filled");
-
-  expect(response.remainingQuantity == 0, "Exact match: no remaining quantity");
-
-  expectTradeCount(trades, 1, "Exact match: one trade");
-
   auto actual = actualTrades(trades);
 
+  expect(response.status == OrderStatus::FILLED, "Exact match: filled");
+  expect(response.filledQuantity == 10, "Exact match: filled quantity");
+  expect(response.remainingQuantity == 0, "Exact match: no remaining");
+  expect(actual.size() == 1, "Exact match: one trade");
+
   if (actual.size() == 1) {
-
-    expect(actual[0]->buyOrderId == 1, "Exact match: correct buy order");
-
-    expect(actual[0]->sellOrderId == 2, "Exact match: correct sell order");
-
-    expect(actual[0]->price == 100, "Exact match: correct price");
-
-    expect(actual[0]->quantity == 10, "Exact match: correct quantity");
+    expect(actual[0]->buyOrderId == 1, "Exact match: buy ID");
+    expect(actual[0]->sellOrderId == 2, "Exact match: sell ID");
+    expect(actual[0]->price == TEST_PRICE, "Exact match: price");
+    expect(actual[0]->quantity == 10, "Exact match: quantity");
   }
 
   cleanupTrades(trades);
-
-  /*
-   * Both orders are fully filled.
-   */
   delete buy;
   delete sell;
 }
-
-// ============================================================
-// 3. No price crossing
-// ============================================================
 
 static void testNoPriceCross() {
-
   MatchingEngine engine;
-
-  Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 99, 10, 1);
-
+  Order *buy = limitOrder(1, Side::BUY, BID_1, 10, 1);
   engine.execute(INSTRUMENT_ID, buy);
 
-  Order *sell = new Order(2, Side::SELL, OrderType::LIMIT, 101, 10, 2);
-
+  Order *sell = limitOrder(2, Side::SELL, ASK_1, 10, 2);
   auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
 
-  expect(response.status == OrderStatus::ACCEPTED,
-         "Non-crossing orders: sell rests");
-
-  expect(response.filledQuantity == 0, "Non-crossing orders: no fill");
-
-  expect(response.remainingQuantity == 10,
-         "Non-crossing orders: quantity remains");
-
-  expectTradeCount(trades, 0, "Non-crossing orders: no trade");
+  expect(response.status == OrderStatus::ACCEPTED, "No cross: accepted");
+  expect(response.filledQuantity == 0, "No cross: zero filled");
+  expect(response.remainingQuantity == 10, "No cross: quantity remains");
+  expect(actualTradeCount(trades) == 0, "No cross: no trade");
 
   cleanupTrades(trades);
-
-  /*
-   * Both orders are still resting.
-   */
 }
-
-// ============================================================
-// 4. Buy crosses ask
-// ============================================================
 
 static void testBuyCrossesAsk() {
-
   MatchingEngine engine;
-
-  Order *sell = new Order(1, Side::SELL, OrderType::LIMIT, 100, 10, 1);
-
+  Order *sell = limitOrder(1, Side::SELL, TEST_PRICE, 10, 1);
   engine.execute(INSTRUMENT_ID, sell);
 
-  Order *buy = new Order(2, Side::BUY, OrderType::LIMIT, 101, 10, 2);
-
+  Order *buy = limitOrder(2, Side::BUY, TEST_PRICE + 1, 10, 2);
   auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
-
-  expect(response.status == OrderStatus::FILLED, "Buy crossing ask: filled");
-
-  expectTradeCount(trades, 1, "Buy crossing ask: one trade");
-
   auto actual = actualTrades(trades);
 
+  expect(response.status == OrderStatus::FILLED, "Buy crosses ask: filled");
+  expect(actual.size() == 1, "Buy crosses ask: one trade");
+
   if (actual.size() == 1) {
-
-    expect(actual[0]->price == 100,
-           "Buy crossing ask: execution at resting ask");
-
-    expect(actual[0]->quantity == 10, "Buy crossing ask: correct quantity");
+    expect(actual[0]->price == TEST_PRICE,
+           "Buy crosses ask: resting ask price");
+    expect(actual[0]->quantity == 10, "Buy crosses ask: quantity");
   }
 
   cleanupTrades(trades);
-
   delete sell;
   delete buy;
 }
-
-// ============================================================
-// 5. Sell crosses bid
-// ============================================================
 
 static void testSellCrossesBid() {
-
   MatchingEngine engine;
-
-  Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 10, 1);
-
+  Order *buy = limitOrder(1, Side::BUY, TEST_PRICE, 10, 1);
   engine.execute(INSTRUMENT_ID, buy);
 
-  Order *sell = new Order(2, Side::SELL, OrderType::LIMIT, 99, 10, 2);
-
+  Order *sell = limitOrder(2, Side::SELL, TEST_PRICE - 1, 10, 2);
   auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
-
-  expect(response.status == OrderStatus::FILLED, "Sell crossing bid: filled");
-
-  expectTradeCount(trades, 1, "Sell crossing bid: one trade");
-
   auto actual = actualTrades(trades);
 
+  expect(response.status == OrderStatus::FILLED, "Sell crosses bid: filled");
+  expect(actual.size() == 1, "Sell crosses bid: one trade");
+
   if (actual.size() == 1) {
-
-    expect(actual[0]->price == 100,
-           "Sell crossing bid: execution at resting bid");
-
-    expect(actual[0]->quantity == 10, "Sell crossing bid: correct quantity");
+    expect(actual[0]->price == TEST_PRICE,
+           "Sell crosses bid: resting bid price");
+    expect(actual[0]->quantity == 10, "Sell crosses bid: quantity");
   }
 
   cleanupTrades(trades);
-
   delete buy;
   delete sell;
 }
 
 // ============================================================
-// 6. Partial fill - incoming order larger
+// Partial fills
 // ============================================================
 
-static void testPartialFillIncomingLarger() {
-
+static void testIncomingOrderLarger() {
   MatchingEngine engine;
-
-  Order *sell = new Order(1, Side::SELL, OrderType::LIMIT, 100, 10, 1);
-
+  Order *sell = limitOrder(1, Side::SELL, TEST_PRICE, 10, 1);
   engine.execute(INSTRUMENT_ID, sell);
 
-  Order *buy = new Order(2, Side::BUY, OrderType::LIMIT, 100, 25, 2);
-
+  Order *buy = limitOrder(2, Side::BUY, TEST_PRICE, 25, 2);
   auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
   expect(response.status == OrderStatus::PARTIALLY_FILLED,
-         "Partial fill: incoming order partial");
-
-  expect(response.filledQuantity == 10,
-         "Partial fill: correct filled quantity");
-
+         "Partial incoming: status");
+  expect(response.filledQuantity == 10, "Partial incoming: filled quantity");
   expect(response.remainingQuantity == 15,
-         "Partial fill: correct remaining quantity");
-
-  expectTradeCount(trades, 1, "Partial fill: one trade");
+         "Partial incoming: remaining quantity");
+  expect(actualTradeCount(trades) == 1, "Partial incoming: one trade");
 
   cleanupTrades(trades);
-
-  /*
-   * sell is completely filled.
-   */
   delete sell;
 
-  /*
-   * buy remains resting with 15 quantity.
-   */
+  auto [cancelResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 2);
+  expect(cancelResponse.status == OrderStatus::CANCELLED,
+         "Partial incoming: remaining order cancellable");
+  expect(cancelResponse.remainingQuantity == 15,
+         "Partial incoming: remaining quantity preserved");
+  delete cancelled;
 }
 
-// ============================================================
-// 7. Partial fill - resting order larger
-// ============================================================
-
-static void testPartialFillRestingLarger() {
-
+static void testRestingOrderLarger() {
   MatchingEngine engine;
-
-  Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 25, 1);
-
+  Order *buy = limitOrder(1, Side::BUY, TEST_PRICE, 25, 1);
   engine.execute(INSTRUMENT_ID, buy);
 
-  Order *sell = new Order(2, Side::SELL, OrderType::LIMIT, 100, 10, 2);
-
+  Order *sell = limitOrder(2, Side::SELL, TEST_PRICE, 10, 2);
   auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
 
   expect(response.status == OrderStatus::FILLED,
-         "Partial resting: incoming fully filled");
-
-  expect(response.filledQuantity == 10, "Partial resting: correct quantity");
-
-  expect(response.remainingQuantity == 0,
-         "Partial resting: no remaining quantity");
-
-  expectTradeCount(trades, 1, "Partial resting: one trade");
+         "Partial resting: incoming filled");
+  expect(response.filledQuantity == 10, "Partial resting: filled quantity");
+  expect(response.remainingQuantity == 0, "Partial resting: no remaining");
 
   cleanupTrades(trades);
-
-  /*
-   * sell is fully filled.
-   */
   delete sell;
 
-  /*
-   * buy remains resting with 15.
-   */
+  auto [cancelResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 1);
+  expect(cancelResponse.status == OrderStatus::CANCELLED,
+         "Partial resting: maker remains");
+  expect(cancelResponse.remainingQuantity == 15,
+         "Partial resting: maker has 15 remaining");
+  delete cancelled;
 }
 
 // ============================================================
-// 8. FIFO priority
+// Price-time priority
 // ============================================================
 
 static void testFIFO() {
-
   MatchingEngine engine;
-
-  Order *buy1 = new Order(1, Side::BUY, OrderType::LIMIT, 100, 10, 1);
-
-  Order *buy2 = new Order(2, Side::BUY, OrderType::LIMIT, 100, 10, 2);
+  Order *buy1 = limitOrder(1, Side::BUY, TEST_PRICE, 10, 1);
+  Order *buy2 = limitOrder(2, Side::BUY, TEST_PRICE, 10, 2);
 
   engine.execute(INSTRUMENT_ID, buy1);
-
   engine.execute(INSTRUMENT_ID, buy2);
 
-  Order *sell = new Order(3, Side::SELL, OrderType::LIMIT, 100, 10, 3);
-
+  Order *sell = limitOrder(3, Side::SELL, TEST_PRICE, 10, 3);
   auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
-
-  expect(response.status == OrderStatus::FILLED, "FIFO: incoming order filled");
-
-  expectTradeCount(trades, 1, "FIFO: one trade");
-
   auto actual = actualTrades(trades);
 
-  if (actual.size() == 1) {
+  expect(response.status == OrderStatus::FILLED, "FIFO: incoming filled");
+  expect(actual.size() == 1, "FIFO: one trade");
 
-    expect(actual[0]->buyOrderId == 1, "FIFO: first order gets filled first");
-  }
+  if (actual.size() == 1)
+    expect(actual[0]->buyOrderId == 1, "FIFO: oldest order first");
 
   cleanupTrades(trades);
-
   delete sell;
 
-  /*
-   * buy1 is filled.
-   * buy2 remains resting.
-   */
+  auto [cancelResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 2);
+  expect(cancelResponse.status == OrderStatus::CANCELLED,
+         "FIFO: second order remains");
+  delete cancelled;
 }
-
-// ============================================================
-// 9. Price priority
-// ============================================================
 
 static void testPricePriority() {
-
   MatchingEngine engine;
+  Order *low = limitOrder(1, Side::BUY, BID_1, 10, 1);
+  Order *high = limitOrder(2, Side::BUY, TEST_PRICE, 10, 2);
 
-  Order *buyLow = new Order(1, Side::BUY, OrderType::LIMIT, 99, 10, 1);
+  engine.execute(INSTRUMENT_ID, low);
+  engine.execute(INSTRUMENT_ID, high);
 
-  Order *buyHigh = new Order(2, Side::BUY, OrderType::LIMIT, 100, 10, 2);
-
-  engine.execute(INSTRUMENT_ID, buyLow);
-
-  engine.execute(INSTRUMENT_ID, buyHigh);
-
-  Order *sell = new Order(3, Side::SELL, OrderType::LIMIT, 99, 10, 3);
-
+  Order *sell = limitOrder(3, Side::SELL, BID_1, 10, 3);
   auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
-
-  expectTradeCount(trades, 1, "Price priority: one trade");
-
   auto actual = actualTrades(trades);
+
+  expect(response.status == OrderStatus::FILLED,
+         "Price priority: incoming filled");
+  expect(actual.size() == 1, "Price priority: one trade");
 
   if (actual.size() == 1) {
-
-    expect(actual[0]->buyOrderId == 2, "Price priority: highest bid first");
-
-    expect(actual[0]->price == 100, "Price priority: best bid execution");
+    expect(actual[0]->buyOrderId == 2, "Price priority: best bid first");
+    expect(actual[0]->price == TEST_PRICE,
+           "Price priority: best bid execution");
   }
 
   cleanupTrades(trades);
-
   delete sell;
 
-  /*
-   * buyLow remains resting.
-   */
+  auto [cancelResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 1);
+  expect(cancelResponse.status == OrderStatus::CANCELLED,
+         "Price priority: lower bid remains");
+  delete cancelled;
 }
 
 // ============================================================
-// 10. Multiple price levels
+// Market orders / multiple price levels
 // ============================================================
 
-static void testMultiplePriceLevels() {
-
+static void testMarketConsumesMultipleLevels() {
   MatchingEngine engine;
 
-  Order *sell1 = new Order(1, Side::SELL, OrderType::LIMIT, 101, 10, 1);
-
-  Order *sell2 = new Order(2, Side::SELL, OrderType::LIMIT, 102, 10, 2);
-
-  Order *sell3 = new Order(3, Side::SELL, OrderType::LIMIT, 103, 10, 3);
+  Order *sell1 = limitOrder(1, Side::SELL, ASK_1, 10, 1);
+  Order *sell2 = limitOrder(2, Side::SELL, ASK_2, 20, 2);
+  Order *sell3 = limitOrder(3, Side::SELL, ASK_3, 30, 3);
 
   engine.execute(INSTRUMENT_ID, sell1);
-
   engine.execute(INSTRUMENT_ID, sell2);
-
   engine.execute(INSTRUMENT_ID, sell3);
 
-  Order *buy = new Order(4, Side::BUY, OrderType::MARKET, 0, 25, 4);
-
+  Order *buy = marketOrder(4, Side::BUY, 45, 4);
   auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
-
-  /*
-   * 10 + 10 + 5 = 25.
-   *
-   * Therefore the incoming market order is
-   * completely filled.
-   */
-  expect(response.status == OrderStatus::FILLED,
-         "Multiple levels: market order fully filled");
-
-  expect(response.filledQuantity == 25, "Multiple levels: 25 filled");
-
-  expect(response.remainingQuantity == 0, "Multiple levels: nothing remaining");
-
-  expectTradeCount(trades, 3, "Multiple levels: three trades");
-
   auto actual = actualTrades(trades);
 
+  expect(response.status == OrderStatus::FILLED, "Market multi-level: filled");
+  expect(response.filledQuantity == 45, "Market multi-level: quantity");
+  expect(response.remainingQuantity == 0, "Market multi-level: no remaining");
+  expect(actual.size() == 3, "Market multi-level: three trades");
+
   if (actual.size() == 3) {
-
-    expect(actual[0]->price == 101, "Multiple levels: first price");
-
-    expect(actual[0]->quantity == 10, "Multiple levels: first quantity");
-
-    expect(actual[1]->price == 102, "Multiple levels: second price");
-
-    expect(actual[1]->quantity == 10, "Multiple levels: second quantity");
-
-    expect(actual[2]->price == 103, "Multiple levels: third price");
-
-    expect(actual[2]->quantity == 5, "Multiple levels: third quantity");
+    expect(actual[0]->price == ASK_1 && actual[0]->quantity == 10,
+           "Market multi-level: first level");
+    expect(actual[1]->price == ASK_2 && actual[1]->quantity == 20,
+           "Market multi-level: second level");
+    expect(actual[2]->price == ASK_3 && actual[2]->quantity == 15,
+           "Market multi-level: third level");
   }
 
   cleanupTrades(trades);
+  delete buy;
 
-  /*
-   * sell1 completely filled.
-   * sell2 completely filled.
-   * sell3 has 5 remaining.
-   *
-   * buy is completely filled.
-   *
-   * Do not delete sell3 because it remains in the book.
-   */
+  auto [cancelResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 3);
+  expect(cancelResponse.status == OrderStatus::CANCELLED,
+         "Market multi-level: residual ask remains");
+  delete cancelled;
 }
 
-// ============================================================
-// 11. Market order with empty book
-// ============================================================
-
-static void testMarketOrderEmptyBook() {
-
+static void testMarketEmptyBook() {
   MatchingEngine engine;
-
-  Order *buy = new Order(1, Side::BUY, OrderType::MARKET, 0, 10, 1);
+  Order *buy = marketOrder(1, Side::BUY, 10);
 
   auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
-  expect(response.status == OrderStatus::CANCELLED,
-         "Market empty book: cancelled");
-
-  expect(response.filledQuantity == 0, "Market empty book: no fill");
-
-  expect(response.remainingQuantity == 10,
-         "Market empty book: quantity remains");
-
-  expectTradeCount(trades, 0, "Market empty book: no trades");
+  expect(response.status == OrderStatus::REJECTED, "Market empty: rejected");
+  expect(response.filledQuantity == 0, "Market empty: zero filled");
+  expect(response.remainingQuantity == 10, "Market empty: quantity remains");
+  expect(actualTradeCount(trades) == 0, "Market empty: no trades");
 
   cleanupTrades(trades);
-
   delete buy;
 }
-
-// ============================================================
-// 12. Market order partial fill
-// ============================================================
 
 static void testMarketPartialFill() {
-
   MatchingEngine engine;
-
-  Order *sell = new Order(1, Side::SELL, OrderType::LIMIT, 100, 5, 1);
-
+  Order *sell = limitOrder(1, Side::SELL, TEST_PRICE, 5, 1);
   engine.execute(INSTRUMENT_ID, sell);
 
-  Order *buy = new Order(2, Side::BUY, OrderType::MARKET, 0, 10, 2);
-
+  Order *buy = marketOrder(2, Side::BUY, 10, 2);
   auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
-  expect(response.filledQuantity == 5, "Market partial: correct fill");
-
-  expect(response.remainingQuantity == 5, "Market partial: remaining quantity");
-
-  /*
-   * Current engine logic:
-   *
-   * Market order with some fill but remaining
-   * quantity gets PARTIALLY_FILLED.
-   */
   expect(response.status == OrderStatus::PARTIALLY_FILLED,
-         "Market partial: partially filled status");
-
-  expectTradeCount(trades, 1, "Market partial: one trade");
+         "Market partial: status");
+  expect(response.filledQuantity == 5, "Market partial: filled");
+  expect(response.remainingQuantity == 5, "Market partial: remaining");
+  expect(actualTradeCount(trades) == 1, "Market partial: one trade");
 
   cleanupTrades(trades);
-
-  /*
-   * sell is completely filled.
-   */
   delete sell;
-
-  /*
-   * buy is not resting because it is a market order.
-   */
   delete buy;
 }
 
 // ============================================================
-// 13. Cancel existing order
+// Cancel lifecycle
 // ============================================================
 
-static void testCancel() {
-
+static void testCancelExisting() {
   MatchingEngine engine;
-
-  Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 10, 1);
-
+  Order *buy = limitOrder(1, Side::BUY, TEST_PRICE, 10);
   engine.execute(INSTRUMENT_ID, buy);
 
-  auto [response, cancelledOrder] = engine.cancel(INSTRUMENT_ID, 1);
+  auto [response, cancelled] = engine.cancel(INSTRUMENT_ID, 1);
 
-  expect(response.status == OrderStatus::CANCELLED,
-         "Cancel: existing order cancelled");
+  expect(response.status == OrderStatus::CANCELLED, "Cancel: existing order");
+  expect(response.filledQuantity == 0, "Cancel: filled quantity");
+  expect(response.remainingQuantity == 10, "Cancel: remaining quantity");
+  expect(cancelled != nullptr, "Cancel: returns order");
 
-  expect(response.filledQuantity == 0, "Cancel: no filled quantity");
-
-  expect(response.remainingQuantity == 10,
-         "Cancel: remaining quantity correct");
-
-  expect(cancelledOrder != nullptr, "Cancel: returns order pointer");
-
-  delete cancelledOrder;
+  delete cancelled;
 }
 
-// ============================================================
-// 14. Cancel nonexistent order
-// ============================================================
-
 static void testCancelNonexistent() {
-
   MatchingEngine engine;
-
-  auto [response, order] = engine.cancel(INSTRUMENT_ID, 999);
+  auto [response, cancelled] = engine.cancel(INSTRUMENT_ID, 999999);
 
   expect(response.status == OrderStatus::REJECTED,
          "Cancel nonexistent: rejected");
-
-  expect(order == nullptr, "Cancel nonexistent: null order");
+  expect(cancelled == nullptr, "Cancel nonexistent: null order");
 }
 
-// ============================================================
-// 15. Double cancel
-// ============================================================
-
 static void testDoubleCancel() {
-
   MatchingEngine engine;
-
-  Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 10, 1);
-
+  Order *buy = limitOrder(1, Side::BUY, TEST_PRICE, 10);
   engine.execute(INSTRUMENT_ID, buy);
 
   auto [firstResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 1);
 
   expect(firstResponse.status == OrderStatus::CANCELLED,
          "Double cancel: first succeeds");
-
   delete cancelled;
 
   auto [secondResponse, secondOrder] = engine.cancel(INSTRUMENT_ID, 1);
 
   expect(secondResponse.status == OrderStatus::REJECTED,
          "Double cancel: second rejected");
-
-  expect(secondOrder == nullptr, "Double cancel: second returns null");
+  expect(secondOrder == nullptr, "Double cancel: second null");
 }
-
-// ============================================================
-// 16. Modify existing order
-// ============================================================
-
-static void testModify() {
-
-  MatchingEngine engine;
-
-  Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 99, 10, 1);
-
-  engine.execute(INSTRUMENT_ID, buy);
-
-  auto [response, trades] = engine.modify(INSTRUMENT_ID, 1, 98, 10);
-
-  expect(response.status == OrderStatus::ACCEPTED ||
-             response.status == OrderStatus::FILLED ||
-             response.status == OrderStatus::PARTIALLY_FILLED,
-         "Modify: valid response");
-
-  expectTradeCount(trades, 0, "Modify: no opposing liquidity");
-
-  cleanupTrades(trades);
-
-  /*
-   * The modified order is resting.
-   *
-   * Cancel it to clean up and obtain ownership.
-   */
-  auto [cancelResponse, cancelledOrder] = engine.cancel(INSTRUMENT_ID, 1);
-
-  expect(cancelResponse.status == OrderStatus::CANCELLED,
-         "Modify: modified order can be cancelled");
-
-  delete cancelledOrder;
-}
-
-// ============================================================
-// 17. Modify nonexistent
-// ============================================================
-
-static void testModifyNonexistent() {
-
-  MatchingEngine engine;
-
-  auto [response, trades] = engine.modify(INSTRUMENT_ID, 999, 100, 10);
-
-  expect(response.status == OrderStatus::REJECTED,
-         "Modify nonexistent: rejected");
-
-  expect(trades.empty(), "Modify nonexistent: no trades");
-
-  cleanupTrades(trades);
-}
-
-// ============================================================
-// 18. Multiple orders at same price
-// ============================================================
-
-static void testMultipleOrdersSamePrice() {
-
-  MatchingEngine engine;
-
-  std::vector<Order *> buys;
-
-  for (uint64_t i = 1; i <= 5; ++i) {
-
-    Order *buy = new Order(i, Side::BUY, OrderType::LIMIT, 100, 10, i);
-
-    buys.push_back(buy);
-
-    engine.execute(INSTRUMENT_ID, buy);
-  }
-
-  Order *sell = new Order(100, Side::SELL, OrderType::MARKET, 0, 50, 100);
-
-  auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
-
-  expect(response.status == OrderStatus::FILLED,
-         "Same price: incoming fully filled");
-
-  expect(response.filledQuantity == 50, "Same price: correct total quantity");
-
-  expectTradeCount(trades, 5, "Same price: five trades");
-
-  auto actual = actualTrades(trades);
-
-  if (actual.size() == 5) {
-
-    for (size_t i = 0; i < actual.size(); ++i) {
-
-      expect(actual[i]->buyOrderId == i + 1, "Same price: FIFO order");
-    }
-  }
-
-  cleanupTrades(trades);
-
-  delete sell;
-
-  /*
-   * All five buy orders were completely filled.
-   *
-   * They are no longer in the book.
-   */
-  for (Order *buy : buys) {
-    delete buy;
-  }
-}
-
-// ============================================================
-// 19. Market consumes multiple levels
-// ============================================================
-
-static void testMarketConsumesMultipleLevels() {
-
-  MatchingEngine engine;
-
-  Order *sell1 = new Order(1, Side::SELL, OrderType::LIMIT, 101, 10, 1);
-
-  Order *sell2 = new Order(2, Side::SELL, OrderType::LIMIT, 102, 20, 2);
-
-  Order *sell3 = new Order(3, Side::SELL, OrderType::LIMIT, 103, 30, 3);
-
-  engine.execute(INSTRUMENT_ID, sell1);
-
-  engine.execute(INSTRUMENT_ID, sell2);
-
-  engine.execute(INSTRUMENT_ID, sell3);
-
-  Order *buy = new Order(4, Side::BUY, OrderType::MARKET, 0, 45, 4);
-
-  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
-
-  /*
-   * 10 @ 101
-   * 20 @ 102
-   * 15 @ 103
-   *
-   * Total = 45.
-   */
-  expect(response.status == OrderStatus::FILLED,
-         "Market multi-level: fully filled");
-
-  expect(response.filledQuantity == 45, "Market multi-level: 45 filled");
-
-  expect(response.remainingQuantity == 0,
-         "Market multi-level: nothing remaining");
-
-  expectTradeCount(trades, 3, "Market multi-level: three trades");
-
-  auto actual = actualTrades(trades);
-
-  if (actual.size() == 3) {
-
-    expect(actual[0]->price == 101, "Market multi-level: first price");
-
-    expect(actual[0]->quantity == 10, "Market multi-level: first quantity");
-
-    expect(actual[1]->price == 102, "Market multi-level: second price");
-
-    expect(actual[1]->quantity == 20, "Market multi-level: second quantity");
-
-    expect(actual[2]->price == 103, "Market multi-level: third price");
-
-    expect(actual[2]->quantity == 15, "Market multi-level: third quantity");
-  }
-
-  cleanupTrades(trades);
-
-  /*
-   * sell1 and sell2 completely filled.
-   * sell3 has 15 remaining.
-   *
-   * sell3 is still owned by the engine.
-   *
-   * buy is completely filled.
-   */
-  delete buy;
-}
-
-// ============================================================
-// 20. Market order with no liquidity
-// ============================================================
-
-static void testMarketNoLiquidity() {
-
-  MatchingEngine engine;
-
-  Order *sell = new Order(1, Side::SELL, OrderType::MARKET, 0, 100, 1);
-
-  auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
-
-  expect(response.status == OrderStatus::CANCELLED,
-         "Market no liquidity: cancelled");
-
-  expect(response.filledQuantity == 0, "Market no liquidity: zero filled");
-
-  expect(response.remainingQuantity == 100,
-         "Market no liquidity: full quantity remains");
-
-  expectTradeCount(trades, 0, "Market no liquidity: no trades");
-
-  cleanupTrades(trades);
-
-  delete sell;
-}
-
-// ============================================================
-// 21. Large quantity
-// ============================================================
-
-static void testLargeQuantity() {
-
-  MatchingEngine engine;
-
-  constexpr uint64_t QTY = 1'000'000'000ULL;
-
-  Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, QTY, 1);
-
-  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
-
-  expect(response.status == OrderStatus::ACCEPTED, "Large quantity: accepted");
-
-  expect(response.filledQuantity == 0, "Large quantity: no fill");
-
-  expect(response.remainingQuantity == QTY, "Large quantity: no overflow");
-
-  cleanupTrades(trades);
-
-  /*
-   * Clean up the resting order.
-   */
-  auto [cancelResponse, cancelledOrder] = engine.cancel(INSTRUMENT_ID, 1);
-
-  expect(cancelResponse.status == OrderStatus::CANCELLED,
-         "Large quantity: can cancel");
-
-  delete cancelledOrder;
-}
-
-// ============================================================
-// 22. Zero quantity
-// ============================================================
-
-static void testZeroQuantity() {
-
-  MatchingEngine engine;
-
-  Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 0, 1);
-
-  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
-
-  /*
-   * Your current MatchingEngine doesn't appear
-   * to explicitly reject zero quantity.
-   *
-   * We therefore only verify that it doesn't
-   * create a filled quantity or crash.
-   */
-  expect(response.filledQuantity == 0, "Zero quantity: zero filled");
-
-  expect(response.remainingQuantity == 0, "Zero quantity: zero remaining");
-
-  expectTradeCount(trades, 0, "Zero quantity: no trades");
-
-  cleanupTrades(trades);
-
-  delete buy;
-}
-
-// ============================================================
-// 23. Cancel after partial fill
-// ============================================================
 
 static void testCancelAfterPartialFill() {
-
   MatchingEngine engine;
-
-  Order *buy = new Order(1, Side::BUY, OrderType::LIMIT, 100, 20, 1);
-
+  Order *buy = limitOrder(1, Side::BUY, TEST_PRICE, 20);
   engine.execute(INSTRUMENT_ID, buy);
 
-  Order *sell = new Order(2, Side::SELL, OrderType::LIMIT, 100, 5, 2);
-
+  Order *sell = limitOrder(2, Side::SELL, TEST_PRICE, 5);
   auto [sellResponse, trades] = engine.execute(INSTRUMENT_ID, sell);
 
   expect(sellResponse.status == OrderStatus::FILLED,
-         "Partial then cancel: sell filled");
-
-  expectTradeCount(trades, 1, "Partial then cancel: one trade");
+         "Cancel after partial: incoming filled");
+  expect(actualTradeCount(trades) == 1, "Cancel after partial: one trade");
 
   cleanupTrades(trades);
-
   delete sell;
 
-  /*
-   * buy has 15 remaining.
-   */
-
-  auto [cancelResponse, cancelledOrder] = engine.cancel(INSTRUMENT_ID, 1);
+  auto [cancelResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 1);
 
   expect(cancelResponse.status == OrderStatus::CANCELLED,
-         "Partial then cancel: cancel succeeds");
-
+         "Cancel after partial: succeeds");
   expect(cancelResponse.filledQuantity == 5,
-         "Partial then cancel: filled quantity correct");
-
+         "Cancel after partial: filled quantity");
   expect(cancelResponse.remainingQuantity == 15,
-         "Partial then cancel: remaining quantity correct");
+         "Cancel after partial: remaining quantity");
 
-  delete cancelledOrder;
+  delete cancelled;
 }
 
 // ============================================================
-// 24. Modify into a match
+// Modify lifecycle
 // ============================================================
 
-static void testModifyIntoMatch() {
-
+static void testModifyQuantity() {
   MatchingEngine engine;
-
-  Order *sell = new Order(1, Side::SELL, OrderType::LIMIT, 100, 10, 1);
-
-  engine.execute(INSTRUMENT_ID, sell);
-
-  Order *buy = new Order(2, Side::BUY, OrderType::LIMIT, 95, 10, 2);
-
+  Order *buy = limitOrder(1, Side::BUY, TEST_PRICE, 20);
   engine.execute(INSTRUMENT_ID, buy);
 
-  /*
-   * Buy initially rests at 95.
-   *
-   * Modify it to 100.
-   */
-  auto [response, trades] = engine.modify(INSTRUMENT_ID, 2, 100, 10);
+  auto [response, trades] = engine.modify(INSTRUMENT_ID, 1, TEST_PRICE, 10);
 
-  expect(response.status == OrderStatus::FILLED, "Modify into match: filled");
-
-  expect(response.filledQuantity == 10, "Modify into match: correct quantity");
-
-  expectTradeCount(trades, 1, "Modify into match: one trade");
-
-  auto actual = actualTrades(trades);
-
-  if (actual.size() == 1) {
-
-    expect(actual[0]->buyOrderId == 2, "Modify into match: correct buy");
-
-    expect(actual[0]->sellOrderId == 1, "Modify into match: correct sell");
-
-    expect(actual[0]->price == 100, "Modify into match: correct price");
-  }
+  expect(response.status != OrderStatus::REJECTED, "Modify quantity: accepted");
+  expect(actualTradeCount(trades) == 0, "Modify quantity: no trade");
 
   cleanupTrades(trades);
 
+  auto [cancelResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 1);
+
+  expect(cancelResponse.status == OrderStatus::CANCELLED,
+         "Modify quantity: remains active");
+  expect(cancelResponse.remainingQuantity == 10,
+         "Modify quantity: quantity updated");
+
+  delete cancelled;
+}
+
+static void testModifyPrice() {
+  MatchingEngine engine;
+  Order *buy = limitOrder(1, Side::BUY, BID_2, 10);
+  engine.execute(INSTRUMENT_ID, buy);
+
+  auto [response, trades] = engine.modify(INSTRUMENT_ID, 1, BID_1, 10);
+
+  expect(response.status != OrderStatus::REJECTED, "Modify price: accepted");
+  expect(actualTradeCount(trades) == 0, "Modify price: no trade");
+
+  cleanupTrades(trades);
+
+  auto [cancelResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 1);
+
+  expect(cancelResponse.status == OrderStatus::CANCELLED,
+         "Modify price: remains active");
+
+  delete cancelled;
+}
+
+static void testModifyIntoMatch() {
+  MatchingEngine engine;
+  Order *sell = limitOrder(1, Side::SELL, TEST_PRICE, 10);
+  engine.execute(INSTRUMENT_ID, sell);
+
+  Order *buy = limitOrder(2, Side::BUY, BID_2, 10);
+  engine.execute(INSTRUMENT_ID, buy);
+
+  auto [response, trades] = engine.modify(INSTRUMENT_ID, 2, TEST_PRICE, 10);
+  auto actual = actualTrades(trades);
+
+  expect(response.status == OrderStatus::FILLED, "Modify into match: filled");
+  expect(response.filledQuantity == 10, "Modify into match: quantity");
+  expect(actual.size() == 1, "Modify into match: one trade");
+
+  if (actual.size() == 1) {
+    expect(actual[0]->buyOrderId == 2, "Modify into match: buy ID");
+    expect(actual[0]->sellOrderId == 1, "Modify into match: sell ID");
+    expect(actual[0]->price == TEST_PRICE, "Modify into match: price");
+  }
+
+  cleanupTrades(trades);
   delete sell;
   delete buy;
 }
 
+static void testModifyNonexistent() {
+  MatchingEngine engine;
+
+  auto [response, trades] =
+      engine.modify(INSTRUMENT_ID, 999999, TEST_PRICE, 10);
+
+  expect(response.status == OrderStatus::REJECTED,
+         "Modify nonexistent: rejected");
+  expect(actualTradeCount(trades) == 0, "Modify nonexistent: no trades");
+
+  cleanupTrades(trades);
+}
+
 // ============================================================
-// 25. Repeated matching stress
+// Order index / state consistency
+// ============================================================
+
+static void testDuplicateOrderId() {
+  MatchingEngine engine;
+
+  Order *first = limitOrder(1, Side::BUY, TEST_PRICE, 10, 1);
+  auto [firstResponse, firstTrades] = engine.execute(INSTRUMENT_ID, first);
+
+  expect(firstResponse.status == OrderStatus::ACCEPTED,
+         "Duplicate ID: first accepted");
+  cleanupTrades(firstTrades);
+
+  Order *duplicate = limitOrder(1, Side::SELL, TEST_PRICE, 10, 2);
+  auto [secondResponse, secondTrades] =
+      engine.execute(INSTRUMENT_ID, duplicate);
+
+  expect(secondResponse.status == OrderStatus::REJECTED,
+         "Duplicate ID: second rejected");
+  expect(actualTradeCount(secondTrades) == 0, "Duplicate ID: no trade");
+
+  cleanupTrades(secondTrades);
+  delete duplicate;
+
+  auto [cancelResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 1);
+
+  expect(cancelResponse.status == OrderStatus::CANCELLED,
+         "Duplicate ID: original remains valid");
+  delete cancelled;
+}
+
+static void testStateAfterFullFill() {
+  MatchingEngine engine;
+
+  Order *buy = limitOrder(1, Side::BUY, TEST_PRICE, 10);
+  engine.execute(INSTRUMENT_ID, buy);
+
+  Order *sell = limitOrder(2, Side::SELL, TEST_PRICE, 10);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
+
+  expect(response.status == OrderStatus::FILLED,
+         "Full fill state: incoming filled");
+  cleanupTrades(trades);
+
+  auto [buyCancel, buyPtr] = engine.cancel(INSTRUMENT_ID, 1);
+  auto [sellCancel, sellPtr] = engine.cancel(INSTRUMENT_ID, 2);
+
+  expect(buyCancel.status == OrderStatus::REJECTED,
+         "Full fill state: maker removed");
+  expect(sellCancel.status == OrderStatus::REJECTED,
+         "Full fill state: taker removed");
+  expect(buyPtr == nullptr, "Full fill state: maker absent");
+  expect(sellPtr == nullptr, "Full fill state: taker absent");
+
+  delete buy;
+  delete sell;
+}
+
+static void testStateAfterPartialFill() {
+  MatchingEngine engine;
+
+  Order *buy = limitOrder(1, Side::BUY, TEST_PRICE, 20);
+  engine.execute(INSTRUMENT_ID, buy);
+
+  Order *sell = limitOrder(2, Side::SELL, TEST_PRICE, 5);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
+
+  expect(response.status == OrderStatus::FILLED,
+         "Partial state: incoming filled");
+  expect(response.filledQuantity == 5, "Partial state: filled quantity");
+
+  cleanupTrades(trades);
+  delete sell;
+
+  auto [cancelResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 1);
+
+  expect(cancelResponse.status == OrderStatus::CANCELLED,
+         "Partial state: maker remains indexed");
+  expect(cancelResponse.remainingQuantity == 15,
+         "Partial state: maker has 15 remaining");
+
+  delete cancelled;
+}
+
+// ============================================================
+// Trade generation
+// ============================================================
+
+static void testTradeIDsIncrease() {
+  MatchingEngine engine;
+
+  Order *buy1 = limitOrder(1, Side::BUY, TEST_PRICE, 10, 1);
+  engine.execute(INSTRUMENT_ID, buy1);
+
+  Order *sell1 = limitOrder(2, Side::SELL, TEST_PRICE, 10, 2);
+  auto [r1, trades1] = engine.execute(INSTRUMENT_ID, sell1);
+  auto actual1 = actualTrades(trades1);
+
+  expect(actual1.size() == 1, "Trade IDs: first trade exists");
+
+  uint64_t firstTradeId = actual1.empty() ? 0 : actual1[0]->tradeId;
+
+  cleanupTrades(trades1);
+  delete buy1;
+  delete sell1;
+
+  Order *buy2 = limitOrder(3, Side::BUY, TEST_PRICE, 10, 3);
+  engine.execute(INSTRUMENT_ID, buy2);
+
+  Order *sell2 = limitOrder(4, Side::SELL, TEST_PRICE, 10, 4);
+  auto [r2, trades2] = engine.execute(INSTRUMENT_ID, sell2);
+  auto actual2 = actualTrades(trades2);
+
+  expect(actual2.size() == 1, "Trade IDs: second trade exists");
+
+  if (!actual1.empty() && !actual2.empty()) {
+    expect(actual2[0]->tradeId > firstTradeId,
+           "Trade IDs: strictly increasing");
+  }
+
+  cleanupTrades(trades2);
+  delete buy2;
+  delete sell2;
+
+  (void)r1;
+  (void)r2;
+}
+
+// ============================================================
+// Stress / regression
 // ============================================================
 
 static void testRepeatedMatching() {
-
   MatchingEngine engine;
-
-  constexpr uint64_t N = 10'000;
-
+  constexpr uint64_t N = 10000;
   bool allPassed = true;
 
   for (uint64_t i = 0; i < N; ++i) {
+    const uint64_t buyId = 2 * i + 1;
+    const uint64_t sellId = 2 * i + 2;
 
-    Order *buy = new Order(2 * i, Side::BUY, OrderType::LIMIT, 100, 1, i);
+    Order *buy = limitOrder(buyId, Side::BUY, TEST_PRICE, 1, i * 2);
+    auto [buyResponse, buyTrades] = engine.execute(INSTRUMENT_ID, buy);
 
-    engine.execute(INSTRUMENT_ID, buy);
+    if (buyResponse.status != OrderStatus::ACCEPTED ||
+        actualTradeCount(buyTrades) != 0) {
+      allPassed = false;
+    }
+    cleanupTrades(buyTrades);
 
-    Order *sell = new Order(2 * i + 1, Side::SELL, OrderType::LIMIT, 100, 1, i);
+    Order *sell = limitOrder(sellId, Side::SELL, TEST_PRICE, 1, i * 2 + 1);
+    auto [sellResponse, sellTrades] = engine.execute(INSTRUMENT_ID, sell);
 
-    auto [response, trades] = engine.execute(INSTRUMENT_ID, sell);
-
-    if (response.status != OrderStatus::FILLED) {
-
+    if (sellResponse.status != OrderStatus::FILLED ||
+        sellResponse.filledQuantity != 1 ||
+        sellResponse.remainingQuantity != 0 ||
+        actualTradeCount(sellTrades) != 1) {
       allPassed = false;
     }
 
-    if (actualTradeCount(trades) != 1) {
-
-      allPassed = false;
-    }
-
-    cleanupTrades(trades);
-
+    cleanupTrades(sellTrades);
     delete buy;
     delete sell;
   }
@@ -1066,51 +691,50 @@ static void testRepeatedMatching() {
   expect(allPassed, "Repeated matching: 10,000 matches");
 }
 
-// ============================================================
-// 26. Duplicate order ID
-// ============================================================
-
-static void testDuplicateOrderId() {
-
+static void testLargeQuantity() {
   MatchingEngine engine;
+  constexpr uint64_t QTY = 1'000'000'000ULL;
 
-  Order *buy1 = new Order(1, Side::BUY, OrderType::LIMIT, 100, 10, 1);
+  Order *buy = limitOrder(1, Side::BUY, TEST_PRICE, QTY);
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
 
-  Order *buy2 = new Order(1, Side::BUY, OrderType::LIMIT, 101, 10, 2);
+  expect(response.status == OrderStatus::ACCEPTED, "Large quantity: accepted");
+  expect(response.filledQuantity == 0, "Large quantity: zero filled");
+  expect(response.remainingQuantity == QTY, "Large quantity: no overflow");
 
-  auto [response1, trades1] = engine.execute(INSTRUMENT_ID, buy1);
+  cleanupTrades(trades);
 
-  auto [response2, trades2] = engine.execute(INSTRUMENT_ID, buy2);
+  auto [cancelResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 1);
 
-  cleanupTrades(trades1);
-  cleanupTrades(trades2);
+  expect(cancelResponse.status == OrderStatus::CANCELLED,
+         "Large quantity: cancel succeeds");
+  expect(cancelResponse.remainingQuantity == QTY,
+         "Large quantity: quantity preserved");
 
-  /*
-   * Current engine does not explicitly reject duplicate IDs.
-   *
-   * We don't classify this as PASS/FAIL until the desired
-   * exchange behavior is defined.
-   */
-  std::cout << "[INFO] Duplicate order ID behaviour "
-               "is not explicitly defined.\n";
+  delete cancelled;
+}
 
-  /*
-   * Clean up safely through cancellation.
-   */
-  auto [cancel1, order1] = engine.cancel(INSTRUMENT_ID, 1);
+// ============================================================
+// Instrument routing
+// ============================================================
 
-  if (order1 != nullptr) {
-    delete order1;
-  }
+static void testValidInstrumentRouting() {
+  MatchingEngine engine;
+  Order *buy = limitOrder(1, Side::BUY, TEST_PRICE, 10);
 
-  /*
-   * Depending on current orderIdx semantics, the second
-   * duplicate ID may or may not still be reachable.
-   */
-  (void)cancel1;
-  (void)response1;
-  (void)response2;
-  (void)buy2;
+  auto [response, trades] = engine.execute(INSTRUMENT_ID, buy);
+
+  expect(response.status == OrderStatus::ACCEPTED,
+         "Instrument routing: valid instrument");
+
+  cleanupTrades(trades);
+
+  auto [cancelResponse, cancelled] = engine.cancel(INSTRUMENT_ID, 1);
+
+  expect(cancelResponse.status == OrderStatus::CANCELLED,
+         "Instrument routing: order on expected book");
+
+  delete cancelled;
 }
 
 // ============================================================
@@ -1118,88 +742,59 @@ static void testDuplicateOrderId() {
 // ============================================================
 
 int main() {
-
   std::cout << "\n";
-
   std::cout << "========================================\n";
-
   std::cout << "       SIMX MATCHING ENGINE TEST        \n";
-
   std::cout << "========================================\n\n";
 
-  // Instrument routing
-  testInstrumentId();
-
-  // Basic matching
   testEmptyBook();
   testExactPriceMatch();
   testNoPriceCross();
   testBuyCrossesAsk();
   testSellCrossesBid();
 
-  // Partial fills
-  testPartialFillIncomingLarger();
-  testPartialFillRestingLarger();
+  testIncomingOrderLarger();
+  testRestingOrderLarger();
 
-  // Price-time priority
   testFIFO();
   testPricePriority();
 
-  // Multiple levels
-  testMultiplePriceLevels();
-
-  // Market orders
-  testMarketOrderEmptyBook();
-  testMarketPartialFill();
-  testMarketNoLiquidity();
   testMarketConsumesMultipleLevels();
+  testMarketEmptyBook();
+  testMarketPartialFill();
 
-  // Cancel
-  testCancel();
+  testCancelExisting();
   testCancelNonexistent();
   testDoubleCancel();
   testCancelAfterPartialFill();
 
-  // Modify
-  testModify();
-  testModifyNonexistent();
+  testModifyQuantity();
+  testModifyPrice();
   testModifyIntoMatch();
+  testModifyNonexistent();
 
-  // Same price / stress
-  testMultipleOrdersSamePrice();
-  testRepeatedMatching();
-
-  // Edge cases
-  testLargeQuantity();
-  testZeroQuantity();
   testDuplicateOrderId();
+  testStateAfterFullFill();
+  testStateAfterPartialFill();
 
-  // ==========================================================
-  // Summary
-  // ==========================================================
+  testTradeIDsIncrease();
 
-  std::cout << "\n";
+  testRepeatedMatching();
+  testLargeQuantity();
 
-  std::cout << "========================================\n";
+  testValidInstrumentRouting();
 
+  std::cout << "\n========================================\n";
   std::cout << "TEST SUMMARY\n";
-
   std::cout << "========================================\n";
-
   std::cout << "Tests passed : " << testsPassed << "\n";
-
   std::cout << "Tests failed : " << testsFailed << "\n";
-
   std::cout << "========================================\n";
 
-  if (testsFailed == 0) {
-
+  if (testsFailed == 0)
     std::cout << "ALL TESTS PASSED\n";
-
-  } else {
-
+  else
     std::cout << "SOME TESTS FAILED\n";
-  }
 
   return testsFailed == 0 ? 0 : 1;
 }

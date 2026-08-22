@@ -1,6 +1,6 @@
 CXX := g++
 
-CXXFLAGS := -std=c++17 -Wall -Wextra -O2 -I. -Isimx/include
+CXXFLAGS := -std=c++17 -Wall -Wextra -O2 -I. -Isimx/include -g
 
 SRC := $(wildcard simx/src/*.cpp)
 

@@ -35,6 +35,7 @@ struct PriceLevel {
 
 struct OrderLocation {
   std::list<Order *>::iterator position;
+  uint16_t instrument;
 };
 
 struct Trade {

@@ -8,41 +8,22 @@ void MatchingEngine::updateBooks(const Instrument &symbol, Order *order) {
     return;
   }
 
-  // Create orderbook if symbol isn't present
-  if (orderBooks[symbol] == nullptr) {
-    orderBooks[symbol] = new OrderBook(); // TODO:unique_ptr
+  OrderBook *&book = orderBooks[symbol];
+  if (book == nullptr) {
+    book = new OrderBook();
   }
 
-  // Calculate the index for the price level in the order book arrays
-  // Example: If startPrice = 10000, order->price = 10050, then priceIndex =
-  // 10050 - 10000 + 50000 = 50050
-  uint64_t priceIndex = order->price - startPrice + MAX_PRICE_RANGE;
-
-  if (order->side == Side::BUY) {
-
-    // Create price level if it doesn't exist
-    if (orderBooks[symbol]->buySide[priceIndex] == nullptr) {
-      orderBooks[symbol]->buySide[priceIndex] = new PriceLevel();
-    }
-
-    // Add order to the price level
-    PriceLevel *priceLevel = orderBooks[symbol]->buySide[priceIndex];
-    auto position = priceLevel->orders.insert(priceLevel->orders.end(), order);
-    orderBooks[symbol]->buyPrices.insert(order->price);
-    orderIdx[order->orderId] = {position};
-  } else {
-
-    // Create price level if it doesn't exist
-    if (orderBooks[symbol]->sellSide[priceIndex] == nullptr) {
-      orderBooks[symbol]->sellSide[priceIndex] = new PriceLevel();
-    }
-
-    // Add order to the price level
-    PriceLevel *priceLevel = orderBooks[symbol]->sellSide[priceIndex];
-    auto position = priceLevel->orders.insert(priceLevel->orders.end(), order);
-    orderBooks[symbol]->sellPrices.insert(order->price);
-    orderIdx[order->orderId] = {position};
+  const uint64_t priceIndex = order->price - startPrice + MAX_PRICE_RANGE;
+  const bool isBuy = order->side == Side::BUY;
+  PriceLevel *&level = isBuy ? book->buySide[priceIndex] : book->sellSide[priceIndex];
+  if (level == nullptr) {
+    level = new PriceLevel();
+    auto &prices = isBuy ? book->buyPrices : book->sellPrices;
+    prices.insert(order->price);
   }
+
+  auto position = level->orders.insert(level->orders.end(), order);
+  orderIdx[order->orderId] = {position, symbol};
 }
 
 // OrderBook Viz structure
@@ -137,21 +118,19 @@ MatchingEngine::execute(const Instrument &symbol, Order *order) {
     // std::cerr << "Order ID already exists: " << order->orderId << std::endl;
     return std::make_pair(
         OrderResponse(order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()),
-        executedTrades);
+        std::move(executedTrades));
   }
 
   if (symbol >= INSTRUMENT_REGISTRY_SIZE) {
     return std::make_pair(
         OrderResponse(order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()),
-        executedTrades);
+        std::move(executedTrades));
   }
 
-  if (order->orderType == OrderType::LIMIT &&
-      (order->price < startPrice - MAX_PRICE_RANGE ||
-       order->price > startPrice + MAX_PRICE_RANGE)) {
+  if (order->orderType == OrderType::LIMIT && !validPrice(order->price)) {
     return std::make_pair(
         OrderResponse(order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()),
-        executedTrades);
+        std::move(executedTrades));
   }
 
   // Iterate through the opposite side of the order book and match orders
@@ -279,6 +258,10 @@ MatchingEngine::execute(const Instrument &symbol, Order *order) {
     }
   }
 
+  if (!executedTrades.empty()) {
+    lastTradedPrices[symbol] = executedTrades.back()->price;
+  }
+
   if (order->remQuantity > 0) {
     executedTrades.push_back(nullptr);
   }
@@ -297,19 +280,13 @@ MatchingEngine::execute(const Instrument &symbol, Order *order) {
     response.status = OrderStatus::PARTIALLY_FILLED;
   }
 
-  return std::make_pair(response, executedTrades);
+  return std::make_pair(response, std::move(executedTrades));
 };
 
-std::pair<OrderResponse, Order *>
-MatchingEngine::cancel(const Instrument &symbol, uint64_t orderId) {
-
+Order *MatchingEngine::removeOrder(const Instrument &symbol, uint64_t orderId) {
   auto idx = orderIdx.find(orderId);
-
-  if (idx == orderIdx.end()) {
-
-    return std::make_pair(
-        OrderResponse(orderId, OrderStatus::REJECTED, 0, 0, nowNano()),
-        nullptr);
+  if (idx == orderIdx.end() || idx->second.instrument != symbol) {
+    return nullptr;
   }
 
   // Get the iterator directly.
@@ -355,6 +332,15 @@ MatchingEngine::cancel(const Instrument &symbol, uint64_t orderId) {
     }
   }
 
+  return order;
+}
+
+std::pair<OrderResponse, Order *>
+MatchingEngine::cancel(const Instrument &symbol, uint64_t orderId) {
+  Order *order = removeOrder(symbol, orderId);
+  if (order == nullptr) {
+    return {OrderResponse(orderId, OrderStatus::REJECTED, 0, 0, nowNano()), nullptr};
+  }
   return std::make_pair(OrderResponse(orderId, OrderStatus::CANCELLED,
                                       order->quantity - order->remQuantity,
                                       order->remQuantity, nowNano()),
@@ -364,12 +350,13 @@ MatchingEngine::cancel(const Instrument &symbol, uint64_t orderId) {
 std::pair<OrderResponse, std::vector<Trade *>>
 MatchingEngine::modify(const Instrument &symbol, uint64_t orderId,
                        uint64_t newPrice, uint64_t newQuantity) {
+  if (!validPrice(newPrice)) {
+    return {OrderResponse(orderId, OrderStatus::REJECTED, 0, 0, nowNano()), {}};
+  }
 
-  // Cancel the existing order
-
-  auto [cancelResponse, order] = cancel(symbol, orderId);
-  if (cancelResponse.status == OrderStatus::REJECTED) {
-    return std::make_pair(cancelResponse, std::vector<Trade *>());
+  Order *order = removeOrder(symbol, orderId);
+  if (order == nullptr) {
+    return {OrderResponse(orderId, OrderStatus::REJECTED, 0, 0, nowNano()), {}};
   }
 
   // Modify cancelled order

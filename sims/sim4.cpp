@@ -5,9 +5,14 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <ctime>
+#include <exception>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <random>
+#include <sstream>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -57,8 +62,6 @@ struct InstrumentConfig {
   Instrument id;
   const char *name;
 
-  double initialPrice;
-
   // Minimum price movement.
   double tickSize;
 
@@ -94,7 +97,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
     {
         0,
         "ALPHA",
-        100.0,
         1.0,
         1.0,
         0.020,
@@ -109,7 +111,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
     {
         1,
         "BETA",
-        250.0,
         1.0,
         1.0,
         0.030,
@@ -124,7 +125,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
     {
         2,
         "GAMMA",
-        75.0,
         1.0,
         1.5,
         0.015,
@@ -139,7 +139,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
     {
         3,
         "DELTA",
-        500.0,
         1.0,
         1.0,
         0.040,
@@ -154,7 +153,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
     {
         4,
         "EPSILON",
-        40.0,
         1.0,
         2.0,
         0.012,
@@ -169,7 +167,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
     {
         5,
         "ZETA",
-        150.0,
         1.0,
         1.0,
         0.025,
@@ -184,7 +181,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
     {
         6,
         "ETA",
-        800.0,
         1.0,
         1.5,
         0.050,
@@ -199,7 +195,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
     {
         7,
         "THETA",
-        60.0,
         1.0,
         1.5,
         0.018,
@@ -218,6 +213,8 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
 // ============================================================
 
 struct InstrumentState {
+
+  double openingPrice;
 
   double fairPrice;
 
@@ -448,7 +445,7 @@ static double roundToTick(double price, double tickSize) {
 }
 
 static double clampPrice(double price) {
-  return std::clamp(price, 100.0, 50100.0);
+  return std::clamp(price, 1.0, static_cast<double>(2 * MAX_PRICE_RANGE));
 }
 
 // ============================================================
@@ -514,7 +511,7 @@ updateMarketState(InstrumentState &state, const InstrumentConfig &config,
 
   double shock = config.beta * commonShock + idioShock(rng);
 
-  double meanReversion = 0.0005 * (config.initialPrice - state.fairPrice);
+  double meanReversion = 0.0005 * (state.openingPrice - state.fairPrice);
 
   state.fairPrice +=
       meanReversion + config.volatility * state.volatilityMultiplier * shock;
@@ -808,9 +805,22 @@ static void printBenchmark(const BenchmarkResult &result) {
 // MAIN
 // ============================================================
 
-int main() {
+static std::string currentTradingDate() {
+  const auto now = std::time(nullptr);
+  std::ostringstream date;
+  date << std::put_time(std::localtime(&now), "%Y%m%d");
+  return date.str();
+}
 
-  MatchingEngine engine;
+int main(int argc, char **argv) try {
+  if (argc > 3) {
+    std::cerr << "Usage: " << argv[0] << " [YYYYMMDD] [ltp-directory]\n";
+    return 1;
+  }
+  const auto tradingDate = argc >= 2 ? std::string(argv[1]) : currentTradingDate();
+  const std::filesystem::path ltpDirectory = argc == 3 ? argv[2] : "data/ltp";
+  std::filesystem::create_directories(ltpDirectory);
+  MatchingEngine engine(ltpDirectory);
 
   MarketStats stats;
 
@@ -824,16 +834,18 @@ int main() {
 
     const auto &config = INSTRUMENTS[i];
 
-    states[i].fairPrice = config.initialPrice;
+    const double openingPrice = static_cast<double>(engine.lastTradedPrice(config.id));
+    states[i].openingPrice = openingPrice;
+    states[i].fairPrice = openingPrice;
 
-    states[i].midPrice = config.initialPrice;
+    states[i].midPrice = openingPrice;
 
     states[i].bestBid = roundToTick(
-        config.initialPrice - 0.5 * config.spreadTicks * config.tickSize,
+        openingPrice - 0.5 * config.spreadTicks * config.tickSize,
         config.tickSize);
 
     states[i].bestAsk = roundToTick(
-        config.initialPrice + 0.5 * config.spreadTicks * config.tickSize,
+        openingPrice + 0.5 * config.spreadTicks * config.tickSize,
         config.tickSize);
 
     states[i].orderFlow = 0.0;
@@ -1209,18 +1221,6 @@ int main() {
       stats.passiveLimits++;
     }
 
-    // --------------------------------------------------------
-    // The existing ME uses integer price ticks directly.
-    //
-    // Do NOT scale by 100.
-    //
-    // Existing ME range:
-    //   startPrice = 100
-    //   MAX_PRICE_RANGE = 50000
-    //
-    // Therefore valid prices are 100..50100.
-    // --------------------------------------------------------
-
     uint64_t encodedPrice =
         static_cast<uint64_t>(std::llround(clampPrice(price)));
 
@@ -1283,6 +1283,7 @@ int main() {
   // ==========================================================
 
   auto totalEnd = std::chrono::steady_clock::now();
+  const auto snapshot = engine.saveClosingPrices(ltpDirectory, tradingDate);
 
   uint64_t totalNanoseconds =
       std::chrono::duration_cast<std::chrono::nanoseconds>(totalEnd -
@@ -1367,6 +1368,8 @@ int main() {
     const auto &state = states[i];
 
     std::cout << config.name << " (ID " << config.id << ")"
+              << " | Open " << state.openingPrice
+              << " | LTP " << engine.lastTradedPrice(config.id)
               << " | Fair " << std::fixed << std::setprecision(2)
               << state.fairPrice << " | Bid " << state.bestBid << " | Ask "
               << state.bestAsk << " | Events " << state.events << " | Orders "
@@ -1376,5 +1379,9 @@ int main() {
 
   std::cout << "========================================\n";
 
+  std::cout << "Closing LTP snapshot " << snapshot << '\n';
   return 0;
+} catch (const std::exception &error) {
+  std::cerr << "SIMX session failed: " << error.what() << '\n';
+  return 1;
 }

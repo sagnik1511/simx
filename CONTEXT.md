@@ -1,0 +1,42 @@
+# SIMX project context
+
+SIMX is a C++17 simulated exchange with a low-latency, price-time priority matching engine and synthetic market workloads. The current implementation exposes an in-process engine API. The participant-facing exchange core, order-entry gateway, and vendor SDK are planned.
+
+## Source map
+
+| Area | Source and responsibility |
+|---|---|
+| Engine API | [simx/simx.hpp](simx/simx.hpp) and [matchingEngine.hpp](simx/include/matchingEngine.hpp) expose execute, cancel, modify, and LTP operations. |
+| Matching | [matchingEngine.cpp](simx/src/matchingEngine.cpp) maintains per-instrument books, matches against the best opposing price, and removes orders and empty levels. |
+| Order and book types | [ds.hpp](simx/include/ds.hpp) defines orders, responses, trades, price levels, and order locations. [instrRegistry.hpp](simx/include/instrRegistry.hpp) maps numeric instrument IDs to symbols. |
+| Session LTP | [ltp.cpp](simx/src/ltp.cpp) loads opening prices and publishes closing snapshots. [sims/sim4.cpp](sims/sim4.cpp) is the multi-instrument session driver with LTP persistence. |
+| Verification | [test.cpp](test.cpp) covers order lifecycle and LTP. [benchmark.cpp](benchmark.cpp) runs four standard workloads. [benchmarks/compare.py](benchmarks/compare.py) compares a Git baseline with the working tree and adds [depth workloads](benchmarks/depth.cpp). |
+| Documentation | [README.md](README.md) describes the project and session workflow. [docs/matchingEngine.md](docs/matchingEngine.md) is the detailed engine guide and contains historical measurements. |
+
+## Engine contract
+
+- Orders use integer price ticks and numeric instrument IDs. The current fixed book range is 0 through 100,000 ticks inclusive. Opening LTP feeds the simulator's opening reference price. Book indexing uses the fixed engine range.
+- Bids match highest price first and asks lowest price first, with FIFO at each level. Executions use the resting order's price. Limit remainders can rest. Market remainders expire immediately.
+- Order IDs must be unique among live orders. Cancel and replace look up the instrument before unlinking. An out-of-range replacement preserves the resting order. An accepted replacement re-enters matching and requeues any resting remainder.
+- The engine borrows `Order*` while an order rests. Callers manage order lifetime and delete returned `Trade*` objects. The current trade vector can carry a null marker for unfilled quantity.
+- One caller owns engine mutation during a session. The path-taking constructor loads `ltp_latest.csv`, then a local `ltp_seed.csv` if the latest file is unavailable. Missing prices start at zero and produce a startup warning. Only executions update LTP during trading.
+- Call `saveClosingPrices()` after the final order. It writes `YYYYMMDD.csv` and makes `ltp_latest.csv` a relative symlink to that snapshot. Instruments without a trade carry forward their opening LTP. A same-day close replaces the same dated snapshot.
+
+## Run from the repository root
+
+| Purpose | Command |
+|---|---|
+| Engine and LTP regression suite | `make run-test` |
+| Standard single-version benchmark | `make run-benchmark` |
+| Compare with the committed baseline | `python3 benchmarks/compare.py 34e73f6` |
+| Quick benchmark harness check | `python3 benchmarks/compare.py 34e73f6 --trials 1 --iterations 10000` |
+| Build the multi-instrument simulator | `make sims/sim4` |
+
+To exercise open and close with isolated data, build `sim4` and pass a trading date and a temporary LTP directory.
+
+```sh
+ltp_scratch=$(mktemp -d)
+./bin/sims/sim4 20261212 "$ltp_scratch"
+```
+
+Without arguments, `sim4` uses the local calendar date and `data/ltp/`. Make accepts `BIN_DIR` when binaries need to go elsewhere. Use an explicit Make target because the current default target is `clean`.

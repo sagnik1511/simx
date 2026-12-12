@@ -374,6 +374,33 @@ Environment steps / second
 because RL training may require millions or billions of exchange interactions.
 
 ---
+## Opening and Closing Prices
+
+The multi-instrument simulator loads integer last traded prices from
+`data/ltp/ltp_latest.csv`, falling back to a local `data/ltp/ltp_seed.csv`.
+Both files live in the Git-ignored `data/` directory, which the simulator
+creates as needed. The CSV uses a `symbol,price` header. If neither file
+exists, every instrument starts at zero. Instruments omitted from the CSV
+also start at zero. SIMX logs a startup warning when it defaults missing prices
+to zero. The order books start empty.
+
+Run a simulated trading session from the checkout root.
+
+```sh
+make run-sims/sim4
+```
+
+On normal completion, the session writes `data/ltp/YYYYMMDD.csv` and updates
+`ltp_latest.csv` to point to it. Instruments with no trades carry forward
+their opening price. A second close for the same date replaces that day's
+snapshot. The simulator uses the local calendar date by default. To supply
+a trading date and a separate LTP directory, build and run it directly.
+
+```sh
+make sims/sim4
+./bin/sims/sim4 20261212 data/ltp
+```
+
 ## Matching Engine Benchmark
 
 The matching engine has been benchmarked with 10M operations using the current `std::list + iterator` implementation.

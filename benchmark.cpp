@@ -352,9 +352,13 @@ static BenchmarkResult benchmarkMarketOrders(uint64_t numOrders,
 // MAIN
 // ============================================================
 
+#ifndef SIMX_BENCHMARK_ORDERS
+#define SIMX_BENCHMARK_ORDERS 10'000'000
+#endif
+
 int main() {
 
-  constexpr uint64_t NUM_ORDERS = 10'000'000;
+  constexpr uint64_t NUM_ORDERS = SIMX_BENCHMARK_ORDERS;
 
   // ----------------------------------------------------------
   // Benchmark a single instrument.

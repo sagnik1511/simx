@@ -1,7 +1,11 @@
 #include "simx/simx.hpp"
 
+#include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -737,6 +741,140 @@ static void testValidInstrumentRouting() {
   delete cancelled;
 }
 
+static void testWrongInstrumentCancel() {
+  MatchingEngine engine;
+  Order order{1, Side::BUY, OrderType::LIMIT, TEST_PRICE, 10, 1};
+  auto [accepted, trades] = engine.execute(INSTRUMENT_ID, &order);
+  cleanupTrades(trades);
+
+  const Instrument otherInstrument = (INSTRUMENT_ID + 1) % INSTRUMENT_REGISTRY_SIZE;
+  auto [rejected, unexpected] = engine.cancel(otherInstrument, order.orderId);
+  expect(rejected.status == OrderStatus::REJECTED && unexpected == nullptr,
+         "Wrong instrument cancel: rejected");
+
+  auto [cancelled, original] = engine.cancel(INSTRUMENT_ID, order.orderId);
+  expect(cancelled.status == OrderStatus::CANCELLED && original == &order,
+         "Wrong instrument cancel: original still live");
+}
+
+static void testInvalidReplaceKeepsOriginal() {
+  MatchingEngine engine;
+  Order order{1, Side::BUY, OrderType::LIMIT, TEST_PRICE, 10, 1};
+  auto [accepted, initialTrades] = engine.execute(INSTRUMENT_ID, &order);
+  cleanupTrades(initialTrades);
+
+  auto [rejected, trades] = engine.modify(
+      INSTRUMENT_ID, order.orderId, 2 * MAX_PRICE_RANGE + 1, 15);
+  expect(rejected.status == OrderStatus::REJECTED,
+         "Invalid replace: rejected");
+  cleanupTrades(trades);
+
+  auto [cancelled, original] = engine.cancel(INSTRUMENT_ID, order.orderId);
+  expect(cancelled.status == OrderStatus::CANCELLED && original == &order,
+         "Invalid replace: original still live");
+  expect(order.price == TEST_PRICE && order.remQuantity == 10,
+         "Invalid replace: original terms preserved");
+}
+
+static void testLtpSession() {
+  namespace fs = std::filesystem;
+  const auto directory = fs::temp_directory_path() /
+      ("simx-ltp-test-" + std::to_string(
+          std::chrono::steady_clock::now().time_since_epoch().count()));
+  fs::create_directory(directory);
+
+  try {
+    std::ofstream seed(directory / "ltp_seed.csv");
+    seed << "symbol,price\n";
+    for (size_t i = 0; i < INSTRUMENT_REGISTRY.size(); ++i) {
+      const auto price = i + 1 == INSTRUMENT_REGISTRY.size() ? 0 : 1000 + i;
+      seed << INSTRUMENT_REGISTRY[i] << ',' << price << '\n';
+    }
+    seed.close();
+
+    const auto allPricesZero = [](const MatchingEngine &engine) {
+      for (Instrument symbol = 0; symbol < INSTRUMENT_REGISTRY_SIZE; ++symbol) {
+        if (engine.lastTradedPrice(symbol) != 0) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const auto emptyDirectory = directory / "new-data";
+    MatchingEngine fresh(emptyDirectory);
+    expect(allPricesZero(fresh), "LTP: missing files initialize all instruments to zero");
+
+    fs::create_directory(emptyDirectory);
+    fs::create_symlink("missing.csv", emptyDirectory / "ltp_latest.csv");
+    MatchingEngine missingSnapshot(emptyDirectory);
+    expect(allPricesZero(missingSnapshot), "LTP: missing snapshot target uses zero prices");
+
+    std::ofstream headerOnly(emptyDirectory / "ltp_seed.csv");
+    headerOnly << "symbol,price\n";
+    headerOnly.close();
+    MatchingEngine noRows(emptyDirectory);
+    expect(allPricesZero(noRows), "LTP: header-only file uses zero prices");
+
+    fs::create_symlink("missing.csv", directory / "ltp_latest.csv");
+    MatchingEngine engine(directory);
+    expect(engine.lastTradedPrice(0) == 1000 && engine.lastTradedPrice(1) == 1001,
+           "LTP: falls back to the seed when the latest snapshot is absent");
+
+    Order ask1{1, Side::SELL, OrderType::LIMIT, 1010, 1, 0};
+    Order ask2{2, Side::SELL, OrderType::LIMIT, 1020, 1, 0};
+    auto [first, firstTrades] = engine.execute(0, &ask1);
+    auto [second, secondTrades] = engine.execute(0, &ask2);
+    cleanupTrades(firstTrades);
+    cleanupTrades(secondTrades);
+    expect(engine.lastTradedPrice(0) == 1000, "LTP: resting orders retain opening LTP");
+
+    Order buy{3, Side::BUY, OrderType::MARKET, 0, 3, 0};
+    auto [fill, trades] = engine.execute(0, &buy);
+    expect(fill.status == OrderStatus::PARTIALLY_FILLED && actualTradeCount(trades) == 2,
+           "LTP: market order sweeps two prices");
+    cleanupTrades(trades);
+    expect(engine.lastTradedPrice(0) == 1020, "LTP: last execution price wins");
+    expect(engine.lastTradedPrice(1) == 1001, "LTP: idle instrument carries forward");
+
+    const auto firstDay = engine.saveClosingPrices(directory, "20261212");
+    expect(firstDay.filename() == "20261212.csv" &&
+               fs::read_symlink(directory / "ltp_latest.csv") == firstDay.filename(),
+           "LTP: latest points to the dated snapshot");
+
+    MatchingEngine nextDay(directory);
+    expect(nextDay.lastTradedPrice(0) == 1020 && nextDay.lastTradedPrice(1) == 1001,
+           "LTP: restart prefers latest over seed");
+    const auto secondDay = nextDay.saveClosingPrices(directory, "20261213");
+    expect(fs::exists(firstDay) &&
+               fs::read_symlink(directory / "ltp_latest.csv") == secondDay.filename(),
+           "LTP: next close preserves the previous snapshot");
+
+    fs::remove(directory / "ltp_latest.csv");
+    std::ofstream incomplete(directory / "ltp_latest.csv");
+    incomplete << "symbol,price\nALPHA,1020\n";
+    incomplete.close();
+    MatchingEngine partial(directory);
+    expect(partial.lastTradedPrice(0) == 1020, "LTP: keeps the supplied price");
+    expect(partial.lastTradedPrice(1) == 0, "LTP: missing instrument opens at zero");
+
+    std::ofstream malformed(directory / "ltp_latest.csv");
+    malformed << "symbol,price\nALPHA,invalid\n";
+    malformed.close();
+    bool rejected = false;
+    try {
+      MatchingEngine invalid(directory);
+    } catch (const std::runtime_error &) {
+      rejected = true;
+    }
+    expect(rejected, "LTP: malformed price fails startup");
+  } catch (const std::exception &error) {
+    fail("LTP session", error.what());
+  }
+
+  fs::remove_all(directory);
+}
+
 // ============================================================
 // Main
 // ============================================================
@@ -783,6 +921,9 @@ int main() {
   testLargeQuantity();
 
   testValidInstrumentRouting();
+  testWrongInstrumentCancel();
+  testInvalidReplaceKeepsOriginal();
+  testLtpSession();
 
   std::cout << "\n========================================\n";
   std::cout << "TEST SUMMARY\n";

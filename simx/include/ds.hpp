@@ -6,6 +6,7 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <memory_resource>
 #include <set>
 
 constexpr size_t MAX_PRICE_RANGE = 50000;
@@ -31,12 +32,24 @@ struct Order {
 };
 
 struct PriceLevel {
+  explicit PriceLevel(std::pmr::memory_resource *resource) noexcept : orders(resource) {}
 
-  std::list<Order *> orders;
+  std::pmr::list<Order *> orders;
 };
 
+struct PriceLevelDeleter {
+  void operator()(PriceLevel *level) const noexcept {
+    auto allocator = std::pmr::polymorphic_allocator<PriceLevel>(
+        level->orders.get_allocator().resource());
+    level->~PriceLevel();
+    allocator.deallocate(level, 1);
+  }
+};
+
+using PriceLevelPtr = std::unique_ptr<PriceLevel, PriceLevelDeleter>;
+
 struct OrderLocation {
-  std::list<Order *>::iterator position;
+  std::pmr::list<Order *>::iterator position;
   uint16_t instrument;
 };
 
@@ -56,12 +69,14 @@ struct Trade {
 };
 
 struct OrderBook {
+  explicit OrderBook(std::pmr::memory_resource *resource)
+      : buyPrices(resource), sellPrices(resource) {}
 
-  std::array<std::unique_ptr<PriceLevel>, MAX_PRICE_RANGE * 2 + 1> buySide{};
-  std::array<std::unique_ptr<PriceLevel>, MAX_PRICE_RANGE * 2 + 1> sellSide{};
+  std::array<PriceLevelPtr, MAX_PRICE_RANGE * 2 + 1> buySide{};
+  std::array<PriceLevelPtr, MAX_PRICE_RANGE * 2 + 1> sellSide{};
 
-  std::set<uint64_t> buyPrices;
-  std::set<uint64_t> sellPrices;
+  std::pmr::set<uint64_t> buyPrices;
+  std::pmr::set<uint64_t> sellPrices;
 };
 
 enum class OrderStatus {

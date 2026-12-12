@@ -1,12 +1,13 @@
 
 #include "../include/matchingEngine.hpp"
 
+#include <new>
 #include <stdexcept>
 
 OrderBook &MatchingEngine::ensureBook(Instrument symbol) {
   auto &book = orderBooks[symbol];
   if (!book) {
-    book = std::make_unique<OrderBook>();
+    book = std::make_unique<OrderBook>(&bookNodes);
   }
   return *book;
 }
@@ -40,15 +41,29 @@ void MatchingEngine::updateBooks(const Instrument &symbol, Order *order) {
   const uint64_t priceIndex = order->price - startPrice + MAX_PRICE_RANGE;
   const bool isBuy = order->side == Side::BUY;
   auto &level = isBuy ? book.buySide[priceIndex] : book.sellSide[priceIndex];
+  auto &prices = isBuy ? book.buyPrices : book.sellPrices;
   if (!level) {
-    auto newLevel = std::make_unique<PriceLevel>();
-    auto &prices = isBuy ? book.buyPrices : book.sellPrices;
+    auto allocator = std::pmr::polymorphic_allocator<PriceLevel>(&bookNodes);
+    auto *storage = allocator.allocate(1);
+    PriceLevelPtr newLevel(::new (static_cast<void *>(storage)) PriceLevel(&bookNodes));
     prices.insert(order->price);
     level = std::move(newLevel);
   }
 
-  auto position = level->orders.insert(level->orders.end(), order);
-  orderIdx[order->orderId] = {position, symbol};
+  auto position = level->orders.end();
+  try {
+    position = level->orders.insert(position, order);
+    orderIdx[order->orderId] = {position, symbol};
+  } catch (...) {
+    if (position != level->orders.end()) {
+      level->orders.erase(position);
+    }
+    if (level->orders.empty()) {
+      prices.erase(order->price);
+      level.reset();
+    }
+    throw;
+  }
 }
 
 // OrderBook Viz structure

@@ -130,11 +130,11 @@ The current design uses:
 |---|---|---|
 | Buy price levels | `std::array` | Direct price indexing |
 | Sell price levels | `std::array` | Direct price indexing |
-| Active buy prices | `std::set<uint64_t>` | Best bid / active prices |
-| Active sell prices | `std::set<uint64_t>` | Best ask / active prices |
-| Orders at a price | `std::list<Order *>` | FIFO + direct erase |
-| Order lookup | `std::unordered_map` | Direct order lookup |
-| Order location | `std::list::iterator` | Direct removal |
+| Active buy prices | `std::pmr::set<uint64_t>` | Best bid / active prices |
+| Active sell prices | `std::pmr::set<uint64_t>` | Best ask / active prices |
+| Orders at a price | `std::pmr::list<Order *>` | FIFO + direct erase |
+| Order lookup | `std::pmr::unordered_map` | Direct order lookup |
+| Order location | `std::pmr::list<Order *>::iterator` | Direct removal |
 
 ---
 
@@ -185,7 +185,7 @@ Current structure:
 
 ```cpp
 struct PriceLevel {
-    std::list<Order *> orders;
+    std::pmr::list<Order *> orders;
 };
 ```
 
@@ -215,10 +215,11 @@ The engine uses:
 
 ```cpp
 struct OrderLocation {
-    std::list<Order *>::iterator position;
+    std::pmr::list<Order *>::iterator position;
+    uint16_t instrument;
 };
 
-std::unordered_map<uint64_t, OrderLocation> orderIdx;
+std::pmr::unordered_map<uint64_t, OrderLocation> orderIdx;
 ```
 
 Conceptually:
@@ -362,7 +363,7 @@ PriceLevel
     ↓
 empty
     ↓
-delete PriceLevel
+return PriceLevel to pool
     ↓
 array[index] = nullptr
     ↓
@@ -445,7 +446,7 @@ while (!priceLevel->orders.empty()) {
 
         priceLevel->orders.pop_front();
 
-        delete restingOrder;
+        // The caller owns the completed order.
     }
 }
 ```
@@ -464,7 +465,7 @@ PriceLevel
     └── orders.empty()
              │
              ▼
-      delete PriceLevel
+      return PriceLevel to pool
              │
        ┌─────┴─────┐
        ▼           ▼
@@ -487,6 +488,13 @@ sellPrices.erase(price);
 ```
 
 This ensures the active-price sets contain only prices with liquidity.
+
+The engine uses one unsynchronized pool for price levels, FIFO entries,
+active-price tree nodes, and live-order index nodes. Hot-path removal can
+return those allocations to the pool for reuse. The pool acquires chunks
+as demand grows and can retain them until engine teardown. Large allocations
+such as grown hash bucket arrays use the upstream allocator. The order objects
+themselves remain caller-owned.
 
 ---
 
@@ -942,19 +950,19 @@ std::array
 
 Active prices
     ↓
-std::set
+std::pmr::set
 
 FIFO orders
     ↓
-std::list
+std::pmr::list
 
 Order lookup
     ↓
-std::unordered_map
+std::pmr::unordered_map
 
 Order position
     ↓
-std::list::iterator
+std::pmr::list::iterator
 ```
 
 The main design objective is:
@@ -970,7 +978,6 @@ The current benchmarks support retaining this architecture.
 Potential future work includes:
 
 - Memory usage measurement with large books
-- Custom allocation / memory pools
 - Reducing `std::list` allocation overhead
 - Intrusive FIFO order queues
 - More efficient active-price management

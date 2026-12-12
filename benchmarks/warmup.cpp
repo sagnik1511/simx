@@ -34,6 +34,25 @@ void operator delete(void *pointer, size_t) noexcept {
   ::operator delete(pointer);
 }
 
+void *operator new(size_t size, std::align_val_t alignment) {
+  void *pointer = nullptr;
+  const auto bytes = size == 0 ? 1 : size;
+  if (posix_memalign(&pointer, std::max(static_cast<size_t>(alignment), sizeof(void *)),
+                     bytes) == 0) {
+    ++allocations;
+    return pointer;
+  }
+  throw std::bad_alloc();
+}
+
+void operator delete(void *pointer, std::align_val_t) noexcept {
+  ::operator delete(pointer);
+}
+
+void operator delete(void *pointer, size_t, std::align_val_t) noexcept {
+  ::operator delete(pointer);
+}
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -82,32 +101,25 @@ void measureIndexGrowth(bool reserve) {
   // Prepare the book in both runs to isolate growth of the live-order index.
   engine.warmUp({0}, reserve ? liveOrders : 0);
 
-  size_t steadyAllocations = 0;
+  auto bucketCount = engine.liveOrderIndexBucketCount();
   for (size_t i = 0; i < liveOrders; ++i) {
     orders.emplace_back(i, Side::BUY, OrderType::LIMIT, 100, 1, 0);
-    const auto before = allocations;
     const auto start = Clock::now();
     const auto result = engine.execute(0, &orders.back(), trades);
     const auto elapsed = std::chrono::duration_cast<Nanoseconds>(Clock::now() - start).count();
-    const auto orderAllocations = allocations - before;
+    const auto nextBucketCount = engine.liveOrderIndexBucketCount();
     if (result.status != OrderStatus::ACCEPTED) {
       std::abort();
     }
 
-    // The first order opens a level and may allocate the initial bucket array.
-    // The second establishes the per-insert allocation count at an open level.
-    if (i == 0) {
-      continue;
+    // Skip initial book activity. Later bucket changes are index growth.
+    if (i != 0) {
+      if (nextBucketCount != bucketCount) {
+        growth.push_back(elapsed);
+      }
+      inserts.push_back(elapsed);
     }
-    if (i == 1) {
-      steadyAllocations = orderAllocations;
-    }
-    // All measured orders add to the same live level. Extra allocations come
-    // from the index growing its bucket array.
-    if (orderAllocations > steadyAllocations) {
-      growth.push_back(elapsed);
-    }
-    inserts.push_back(elapsed);
+    bucketCount = nextBucketCount;
   }
 
   printTimings(reserve ? "Reserved index inserts" : "Unreserved index inserts", inserts);

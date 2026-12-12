@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <memory_resource>
 #include <unordered_map>
 #include <vector>
 
@@ -20,10 +21,14 @@ class MatchingEngine {
   uint64_t tradeIdCounter = 0;
   std::array<uint64_t, INSTRUMENT_REGISTRY_SIZE> lastTradedPrices{};
 
+  // Keep the resource alive until the books and index have been destroyed.
+  // Large allocations, such as index bucket arrays, go directly to the upstream allocator.
+  std::pmr::unsynchronized_pool_resource bookNodes{std::pmr::pool_options{0, 256}};
+
   // For each symbol, we have an order book
   std::array<std::unique_ptr<OrderBook>, INSTRUMENT_REGISTRY_SIZE> orderBooks{};
 
-  std::unordered_map<uint64_t, OrderLocation> orderIdx;
+  std::pmr::unordered_map<uint64_t, OrderLocation> orderIdx{&bookNodes};
 
   bool validPrice(uint64_t price) const {
     return price >= startPrice - MAX_PRICE_RANGE &&
@@ -42,6 +47,10 @@ public:
   // Run before trading. expectedLiveOrders is the total across active books.
   void warmUp(const std::vector<Instrument> &activeInstruments,
               size_t expectedLiveOrders);
+
+  size_t liveOrderIndexBucketCount() const noexcept {
+    return orderIdx.bucket_count();
+  }
 
   uint64_t lastTradedPrice(Instrument symbol) const {
     return lastTradedPrices.at(symbol);

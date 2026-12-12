@@ -771,6 +771,35 @@ static void testWarmUp() {
          "Warmup preserves matching on the correct book");
 }
 
+static void testPooledNodeReuse() {
+  MatchingEngine engine;
+  engine.warmUp({0, 1}, 8);
+  std::vector<Trade> trades;
+  trades.reserve(1);
+
+  Order first{1, Side::SELL, OrderType::LIMIT, ASK_1, 1, 0};
+  const auto opened = engine.execute(0, &first, trades);
+  const auto [cancelled, order] = engine.cancel(0, first.orderId);
+  expect(opened.status == OrderStatus::ACCEPTED &&
+             cancelled.status == OrderStatus::CANCELLED && order == &first,
+         "Pooled nodes retire when the final order at a level is cancelled");
+
+  Order reused{1, Side::BUY, OrderType::LIMIT, BID_1, 1, 0};
+  const auto accepted = engine.execute(1, &reused, trades);
+  Order sweep{2, Side::SELL, OrderType::MARKET, 0, 1, 0};
+  const auto wrongBook = engine.execute(0, &sweep, trades);
+  expect(accepted.status == OrderStatus::ACCEPTED &&
+             wrongBook.status == OrderStatus::REJECTED && trades.empty(),
+         "Reused nodes keep instruments isolated");
+
+  const auto fill = engine.execute(1, &sweep, trades);
+  const auto [missing, removed] = engine.cancel(1, reused.orderId);
+  expect(fill.status == OrderStatus::FILLED && trades.size() == 1 &&
+             trades.front().buyOrderId == reused.orderId &&
+             missing.status == OrderStatus::REJECTED && removed == nullptr,
+         "Reused index entry is removed when the order fills");
+}
+
 static void testTradeBufferReuse() {
   constexpr size_t reservedFills = 16;
   std::vector<Order> makers;
@@ -961,6 +990,7 @@ int main() {
   testWrongInstrumentCancel();
   testInvalidReplaceKeepsOriginal();
   testWarmUp();
+  testPooledNodeReuse();
   testTradeBufferReuse();
   testLtpSession();
 

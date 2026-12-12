@@ -4,6 +4,75 @@
 
 Commands in this guide run from the project root. Each measurement describes the workload and revision that produced it. The runs below used an Apple M2 with macOS 26.7.3, Apple Clang 21, and C++17 `-O2`. They measure in-process matching and exclude gateway and network latency.
 
+## Pooled order-book and index nodes
+
+The engine uses a session-owned unsynchronized pool for price levels, resting
+FIFO entries, active-price tree entries, and live-order index nodes. Retiring
+an order returns its nodes to the pool for reuse. The pool can retain acquired
+chunks until teardown. Large allocations such as hash bucket arrays still go
+to the upstream allocator. Orders remain caller-owned.
+
+### Matched local measurements
+
+On December 12, 2026, six alternating trials compared the pooled engine with
+`6fba7a1` at two million iterations per standard workload.
+
+| Workload | p50 before → after | p99 before → after | p99.9 before → after |
+|---|---:|---:|---:|
+| Limit match | 84 → 42 ns | 125 → 84 ns | 167 → 84 ns |
+| Cancel | 83 → 42 ns | 84 → 42 ns | 125 → 84 ns |
+| Replace | 125 → 83 ns | 167 → 84 ns | 229 → 125 ns |
+| Market match | 83 → 42 ns | 125 → 84 ns | 167 → 84 ns |
+| Resting add/cancel with 8,192 live orders | 77 → 47 ns | 80 → 50 ns | 139 → 89 ns |
+| Market sweep across 16 price levels | 1,208 → 583 ns | 1,292 → 625 ns | 1,708 → 771 ns |
+
+The sweep p99 fell about 52%. The small single-call results are close to the
+local timer's 42 ns granularity. The resting add/cancel figures are percentiles
+of batch averages.
+
+### Sweep profile
+
+Six-second macOS `sample` runs at 1 ms intervals used the same
+[sweep driver](../benchmarks/sweep_profile.cpp) for both builds. Sample shares
+are taken within the taker call. A separate counter intercepted both ordinary
+and aligned heap allocation for the first and second sweeps.
+
+| Taker-path measure | Before | Pooled |
+|---|---:|---:|
+| Heap allocations per 16-fill sweep | 0 | 0 |
+| Heap frees per 16-fill sweep | 64 | 0 |
+| Sample share in heap allocation/deallocation | 51.4% | 0% observed |
+| Sample share in pool bookkeeping | 0% | 10.7% |
+| Sample share in wall-clock reads | 21.6% | 48.6% |
+| Sample share in active-price tree work, excluding allocator | 8.8% | 25.0% |
+
+Clock reads became the largest sampled cost. These shares describe each
+build's own total sample count. Pool chunk growth and teardown happen
+outside the measured taker call.
+
+### Reproduction and verification
+
+```sh
+make run-test
+python3 benchmarks/compare.py 6fba7a1 --trials 6 --iterations 2000000
+make benchmarks/warmup
+./bin/benchmarks/warmup
+```
+
+Use the [sweep profiling command](#reproducing-the-sweep-profile) below
+for stack attribution. The 146 regression checks passed, including reuse
+of a retired order ID across books. The teardown probe counted seven
+allocations and seven frees. The index probe measured 15 bucket changes
+without reservation and zero with reservation, using the actual bucket
+count to distinguish rehashes from pool growth.
+
+One matched pair of ten-million-event `sim4` runs agreed on eight session
+counters and on the complete closing LTP CSV. macOS `time -l` reported
+maximum RSS of 1,218 → 1,178 MiB and peak memory footprint of
+1,295 → 1,431 MiB. These are whole-process measurements
+from one run per build. They include simulator allocations and the storage
+the engine retains for reuse.
+
 ## Reusable trade results
 
 The engine appends fills by value to a caller-owned buffer. Each new or replace
@@ -51,7 +120,7 @@ The sampled shares describe each run's own total. The higher clock share
 reflects a larger proportion of the remaining work. Timestamp placement was
 the same in both builds.
 
-### Reproduction and verification
+### Reproducing the sweep profile
 
 ```sh
 make run-test

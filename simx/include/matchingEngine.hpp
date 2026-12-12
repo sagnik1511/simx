@@ -9,10 +9,16 @@
 #include <iostream>
 #include <memory>
 #include <memory_resource>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
 using Instrument = uint16_t;
+
+struct BestPrices {
+  std::optional<std::uint64_t> bid;
+  std::optional<std::uint64_t> ask;
+};
 
 class MatchingEngine {
 
@@ -59,6 +65,8 @@ public:
   // Call once trading has stopped and the final order has been processed.
   std::filesystem::path saveClosingPrices(const std::filesystem::path &ltpDirectory,
                                          const std::string &tradingDate) const;
+
+  BestPrices bestPrices(Instrument symbol) const;
 
   void updateBooks(const Instrument &symbol, Order *order);
 

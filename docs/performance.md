@@ -1,8 +1,230 @@
 # Performance and benchmarking
 
-[Project overview](../README.md) · [Engine guide](matchingEngine.md) · [Project context](../CONTEXT.md)
+[Project overview](index.md) · [Engine guide](matchingEngine.md) · [Architecture](architecture.md)
 
 Commands in this guide run from the project root. Each measurement describes the workload and revision that produced it. The runs below used an Apple M2 with macOS 26.7.3, Apple Clang 21, and C++17 `-O2`. Engine benchmarks measure in-process matching. The gateway benchmark measures TCP-to-SHM delivery on loopback.
+
+## Single-subscriber public feed wake-up
+
+The December 12, 2026 investigation compared the pre-optimization service,
+the polling-and-batching version, and the public wake-up candidate with one
+sender and one subscriber. Each diagnostic run took four-second macOS
+stack samples and timestamped every 32nd trade across a 65,000-order
+workload. The diagnostic timestamps use the local epoch clock. These
+stage p99s describe separate distributions.
+
+| Public path p99 (µs) | Before polling change | Polling and batching | Wake-up |
+|---|---:|---:|---:|
+| Engine timestamp → subscriber | 124 | 140 | 99 |
+| Engine timestamp → distributor SHM read | 61 | 78 | 47 |
+| Distributor SHM read → TCP send start | 2 | 2 | 9 |
+| TCP send start → subscriber | 83 | 88 | 68 |
+
+With the polling-and-batching version, most of the added tail was present
+before the distributor read the event from SHM. Encoding and preparation for
+the TCP send stayed at about 2 µs at p99 in the diagnostic runs. In the
+single-subscriber profile the distributor frequently sampled in `poll` and
+`sched_yield`. A trial that published the trade and quote in a single SHM
+write produced about the same number of TCP batches and left the tail
+higher in its diagnostic run.
+
+The single-subscriber distributor now arms a wake-up when its SHM ring is
+empty, checks for new work, and waits on the existing Unix control socket.
+The matching worker sends a nonblocking byte only for an armed reader. The
+idle wait has a 1 ms fallback. Multiple subscribers still use the previous
+polling and batching policy. The private reply is enqueued before sending a
+public wake-up. The public SHM ABI was bumped for the arming flag. Yielding
+accounted for 610 of 3,586 distributor stacks before the change and fell
+below the five-sample reporting threshold afterward. The updated profile
+includes the blocking `poll` that waits for the notification.
+
+### Same-workload rerun
+
+Three alternating baseline/updated pairs used 8,000 orders per sender, one
+outstanding order per sender, and one fill plus one public quote per order.
+Each pair used the same Apple M2 loopback setup as the preceding runs.
+All p99 columns use medians of trial percentiles. The four-subscriber
+public measurements pool the four receivers within each trial.
+
+| Senders | Subscribers | Private order → reply p99 (µs) | Order → public trade p99 (µs) | Order → public quote p99 (µs) | Orders/s |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 181.6 → 185.1 (+1.9%) | 213.6 → 167.7 (-21.5%) | 214.2 → 167.7 (-21.7%) | 9,780 → 9,498 (-2.9%) |
+| 8 | 1 | 448.5 → 474.2 (+5.7%) | 474.9 → 481.5 (+1.4%) | 475.0 → 481.5 (+1.4%) | 23,651 → 22,350 (-5.5%) |
+| 24 | 1 | 1,219.2 → 1,220.0 (+0.1%) | 1,198.6 → 1,212.5 (+1.2%) | 1,198.7 → 1,212.6 (+1.2%) | 24,048 → 22,869 (-4.9%) |
+| 24 | 4 | 2,068.8 → 2,076.4 (+0.4%) | 2,129.5 → 2,137.0 (+0.3%) | 2,129.6 → 2,137.0 (+0.3%) | 13,206 → 13,383 (+1.3%) |
+
+Run from the repository root.
+
+```sh
+make run-full-partition-benchmark BENCHMARK_ARGS='--trials 3'
+python3 -B benchmarks/full_partition.py bin --clients 24 --subscribers 4 --orders 8000 --trials 3
+python3 -B benchmarks/full_partition.py bin --clients 1 --orders 65000 --trials 1 --profile-seconds 4 --profile-dir /tmp/simx-single-public
+```
+
+## Control polling and public TCP batching
+
+On December 12, 2026, the matching worker's two Unix control checks were
+combined and scheduled on a 100 µs cadence during idle SHM polling. The
+worker retains its idle yield cadence and checks for a disconnected response
+peer on the same 100 µs cadence while the result ring is full. With multiple
+subscribers, the public distributor checks TCP readiness on a 25 µs cadence
+and combines live frames for a nominal 12 µs window or until its batch
+reaches 3,264 bytes. Single-subscriber batches are sent immediately. A pending
+live batch is flushed before a recovery or a new subscriber's snapshot.
+
+The before and after builds used the same local single-partition workload
+shown below. Each sender submitted 8,000 market orders, with one outstanding
+at a time. Each fill produced a private result and a public trade and quote.
+There were three alternating baseline/updated pairs per workload.
+The p99 values are medians of trial p99s. Percent changes use unrounded
+measurements. Lower p99 and higher throughput indicate improvement.
+
+| Senders | Subscribers | Private order → reply p99 (µs) | Order → public trade p99 (µs) | Order → public quote p99 (µs) | Orders/s |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 173.5 → 172.2 (-0.7%) | 192.4 → 213.9 (+11.2%) | 192.4 → 213.9 (+11.2%) | 9,185 → 9,891 (+7.7%) |
+| 8 | 1 | 470.8 → 443.8 (-5.7%) | 484.0 → 470.8 (-2.7%) | 484.0 → 471.0 (-2.7%) | 23,190 → 23,193 (flat) |
+| 24 | 1 | 1,220.9 → 1,187.1 (-2.8%) | 1,211.1 → 1,205.3 (-0.5%) | 1,211.1 → 1,205.4 (-0.5%) | 23,350 → 23,350 (flat) |
+| 24 | 4 | 2,391.0 → 2,240.7 (-6.3%) | 2,438.6 → 2,269.8 (-6.9%) | 2,438.7 → 2,269.8 (-6.9%) | 11,550 → 13,029 (+12.8%) |
+
+The first prototype also reduced the worker's yield frequency and throttled
+public readiness checks for single subscribers. It raised throughput by 22%
+with four subscribers, but the eight-sender single-subscriber trade p99
+rose from 473 to 653 µs. The shipped version keeps the worker's earlier yield
+cadence and checks the public socket every pass for a single subscriber.
+The remaining tradeoff in these runs was the single-sender public p99, which
+rose by 21.5 µs even as order throughput increased. At 24 senders and four
+subscribers, public p99 improved in two of the three matched pairs.
+
+A separate five-second profile sampled the updated 24-sender,
+four-subscriber workload. Percentages describe sampled stacks and include
+time spent in kernel calls. The prior four-subscriber profile below provides
+the baseline stack mix.
+
+| Process | Updated samples by top of stack |
+|---|---|
+| Matching worker | poll 25%, yield 65% |
+| Public distributor | poll 47%, send 39%, yield 6%, clock 6% |
+| Order gateway | poll 67%, send 20%, receive 11% |
+
+### Standalone matching engine
+
+Six alternating trials compared the current engine with `8b5ac75` using
+two million iterations per standard workload and the same depth harness.
+The polling and TCP changes live in the surrounding services. These runs
+measure in-process matching and order lifecycle operations.
+
+| Workload | p50 before → current (ns) | p99 before → current (ns) | p99.9 before → current (ns) |
+|---|---:|---:|---:|
+| Limit match | 42.0 → 42.0 | 84.0 → 84.0 | 125.0 → 146.0 |
+| Cancel | 42.0 → 42.0 | 62.5 → 42.0 | 84.0 → 84.0 |
+| Replace | 83.0 → 83.0 | 84.0 → 84.0 | 166.5 → 146.0 |
+| Market match | 42.0 → 42.0 | 84.0 → 84.0 | 125.0 → 125.0 |
+| Resting add+cancel | 46.7 → 47.4 | 57.0 → 54.5 | 100.6 → 98.4 |
+| 16-fill market sweep | 583.0 → 583.0 | 645.5 → 708.0 | 792.0 → 833.5 |
+
+Run from the repository root.
+
+```sh
+make run-full-partition-benchmark
+python3 -B benchmarks/full_partition.py bin --clients 24 --subscribers 4 --orders 8000 --trials 3
+python3 -B benchmarks/compare.py 8b5ac75 --trials 6 --iterations 2000000
+```
+
+## Full single-partition loopback benchmark
+
+On December 12, 2026, the benchmark ran the TCP order gateway, matching
+worker, and public TCP distributor as three processes on the same Apple M2
+(4 performance and 4 efficiency cores). It used the local single-partition
+working tree based on `8b5ac75`. Each logged-in sender ran in its own
+thread with one outstanding market order. One preloaded ask supplied exactly
+one fill per command. Each order generated one private reply, one public
+trade, and one public quote. Authentication, the initial snapshot, and warmup
+orders were outside the measured workload. A unique order quantity correlated
+each trade and its following quote with the originating request. The harness
+checked every reply, trade, quote, and public sequence.
+
+Five trials per sender count used one public subscriber. Three additional
+trials used 24 senders and four subscribers. Each sender submitted 8,000
+measured orders per trial. Values below are medians of the trial-level
+percentiles, in microseconds. The four-subscriber percentiles pool all four
+receivers within each trial.
+
+| Senders | Public subscribers | Orders/s | Order → reply p50 / p99 / p99.9 | Order → public trade p50 / p99 / p99.9 | Order → public quote p50 / p99 / p99.9 |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 9,244 | 106.4 / 151.0 / 260.1 | 107.5 / 198.5 / 272.6 | 107.5 / 198.5 / 272.6 |
+| 8 | 1 | 23,807 | 333.1 / 436.9 / 527.3 | 334.2 / 474.1 / 2,047.8 | 334.2 / 474.1 / 2,047.8 |
+| 24 | 1 | 24,201 | 989.3 / 1,151.8 / 1,411.3 | 988.6 / 1,159.9 / 1,353.6 | 988.6 / 1,160.0 / 1,353.6 |
+| 24 | 4 | 12,263 | 1,982.1 / 2,248.5 / 2,415.2 | 2,024.6 / 2,297.9 / 2,449.6 | 2,024.6 / 2,298.0 / 2,449.6 |
+
+Order latency starts just before the client's submit call and ends when the
+private reply is decoded or the public TCP read completes the corresponding
+frame. For the downstream timing below, the start is the engine's result or
+trade timestamp. The endpoints run on the same host and these downstream
+samples use its epoch clock. Trade and quote often arrive in the same TCP
+read. Throughput includes all measured commands and the time to drain their
+public events.
+
+| Senders | Public subscribers | Engine result → reply p50 / p99 (µs) | Engine trade → public read p50 / p99 (µs) |
+|---:|---:|---:|---:|
+| 1 | 1 | 53.0 / 73.0 | 53.0 / 118.0 |
+| 8 | 1 | 157.0 / 229.0 | 157.0 / 271.0 |
+| 24 | 1 | 483.0 / 589.0 | 481.0 / 606.0 |
+| 24 | 4 | 981.0 / 1,135.0 | 1,023.0 / 1,198.0 |
+
+With one subscriber, throughput rose to about 23.8k orders/s at eight senders
+and reached about 24.2k at 24. Private p99 grew from about 437 µs to 1.15 ms
+over the same step. Four co-located public subscribers reduced throughput to
+about 12.3k orders/s. These figures include scheduling and TCP loopback
+delivery for the clients and all three services. The eight-sender public
+p99.9 varied from 0.52 to 8.33 ms across trials.
+
+### Profile
+
+Separate five-second macOS `sample` runs at 1 ms intervals profiled the
+three service threads with 24 senders. These are sampled stacks, including
+time in kernel calls.
+
+| Process | One public subscriber | Four public subscribers |
+|---|---|---|
+| TCP order gateway | poll 44%, send 34%, recv 21% | poll 69%, send 19%, recv 11% |
+| Matching worker | poll 89%, yield 9% | poll 90%, yield 9% |
+| Public distributor | poll 57%, send 28%, yield 14% | poll 41%, send 49%, yield 9% |
+
+Most matching-worker stacks were in control-socket polling or yielding
+between SHM reads. Matching and wire encoding appeared in comparatively few
+stacks. The results identify polling, socket delivery, and same-host
+scheduling as the first areas to measure in finer detail. The profile does
+not isolate network delivery from runnable-thread wake-up time or predict
+latency on separate hosts.
+
+Run the benchmark from the repository root. The runner starts fresh service
+processes with temporary sockets, credentials, and LTP files for each trial.
+
+```sh
+make run-full-partition-benchmark
+python3 -B benchmarks/full_partition.py bin --clients 24 --subscribers 4 --orders 8000 --trials 3
+python3 -B benchmarks/full_partition.py bin --clients 24 --orders 18000 --trials 1 --profile-dir /tmp/simx-profile
+python3 -B benchmarks/full_partition.py bin --clients 24 --subscribers 4 --orders 7000 --trials 1 --profile-dir /tmp/simx-profile-fanout
+```
+
+## Private results and public quotes
+
+Six alternating local trials compared the existing engine with the public
+feed's read-only best-price query using `benchmarks/depth.cpp`. Quote volume
+is maintained in the matching worker when the public feed is enabled. The
+benchmark times engine calls without TCP, SHM, or market publication.
+
+| Engine workload | p50 before → after | p99 before → after |
+|---|---:|---:|
+| Resting add/cancel, 8,192 live orders | 47.04 → 46.63 ns | 66.89 → 65.11 ns |
+| 16-fill market sweep | 583 → 542 ns | 792 → 750 ns |
+
+The sweep shifts by about one local timer tick. Treat these measurements as a
+regression check. An earlier prototype updated volume inside the engine and
+raised the separate sweep median from 583 to 833 ns. The shipped engine exposes
+best prices and the worker handles volume accounting. The end-to-end test
+checks that private results continue when the public ring is full and that
+the public sequence reports the gap.
 
 ## Mixed TCP orders and compact frame experiment
 
@@ -151,7 +373,7 @@ of batch averages.
 ### Sweep profile
 
 Six-second macOS `sample` runs at 1 ms intervals used the same
-[sweep driver](../benchmarks/sweep_profile.cpp) for both builds. Sample shares
+[sweep driver](https://github.com/sagnik1511/simx/blob/main/benchmarks/sweep_profile.cpp) for both builds. Sample shares
 are taken within the taker call. A separate counter intercepted both ordinary
 and aligned heap allocation for the first and second sweeps.
 
@@ -221,7 +443,7 @@ cancel use batch-average latency.
 ### Sweep profile
 
 Six seconds of macOS `sample` at a 1 ms interval per build, using the same
-[sweep driver](../benchmarks/sweep_profile.cpp). Sample shares refer to the taker
+[sweep driver](https://github.com/sagnik1511/simx/blob/main/benchmarks/sweep_profile.cpp). Sample shares refer to the taker
 call stack. A separate allocation-counting probe timed the same 16-fill order
 with capacity reserved for 16 results in the candidate.
 
@@ -260,7 +482,7 @@ SIMX allocates the selected order books and reserves the live-order index before
 
 ### Matched local measurements
 
-On December 12, 2026, [the warmup benchmark](../benchmarks/warmup.cpp) ran with lazy and preallocated books in the same build. Three runs alternated order and measured 96 first resting orders per mode per run. A separate phase inserted 65,536 live orders per mode against a book already allocated in both modes. First-order percentiles are medians of the three runs.
+On December 12, 2026, [the warmup benchmark](https://github.com/sagnik1511/simx/blob/main/benchmarks/warmup.cpp) ran with lazy and preallocated books in the same build. Three runs alternated order and measured 96 first resting orders per mode per run. A separate phase inserted 65,536 live orders per mode against a book already allocated in both modes. First-order percentiles are medians of the three runs.
 
 | Metric | Lazy or unreserved | Warmed or reserved |
 |---|---:|---:|
@@ -319,7 +541,7 @@ Use the pre-warmup source at `c1dd6e6` as the candidate to reproduce that scope.
 python3 benchmarks/compare.py 34e73f6 --trials 6 --iterations 2000000
 ```
 
-The [comparison harness](../benchmarks/compare.py) builds the same benchmark sources against both versions and alternates run order. Standard latency figures time individual engine calls. Loop runtime includes setup and cleanup. Resting add/cancel percentiles use averages over batches of 256 pairs, and the 16-fill sweep times one taker order.
+The [comparison harness](https://github.com/sagnik1511/simx/blob/main/benchmarks/compare.py) builds the same benchmark sources against both versions and alternates run order. Standard latency figures time individual engine calls. Loop runtime includes setup and cleanup. Resting add/cancel percentiles use averages over batches of 256 pairs, and the 16-fill sweep times one taker order.
 
 ## Recording future changes
 

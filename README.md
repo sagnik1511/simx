@@ -92,7 +92,7 @@ The current matching-engine documentation is maintained separately in:
 
 ```text
 docs/
-└── matching_engine_docs.md
+└── matchingEngine.md
 ```
 
 ---
@@ -186,7 +186,7 @@ The design is intended to provide:
 See:
 
 ```text
-docs/matching_engine_docs.md
+docs/matchingEngine.md
 ```
 for detailed matching-engine design and benchmarks.
 
@@ -374,12 +374,36 @@ Environment steps / second
 because RL training may require millions or billions of exchange interactions.
 
 ---
+## Documentation
+
+Read the [documentation home](docs/index.md), [single-partition architecture](docs/architecture.md),
+and [local quickstart](docs/quickstart.md). Build and preview the Zensical site
+from the repository root.
+
+```sh
+python3 -m venv .venv-docs
+.venv-docs/bin/python -m pip install -r requirements-docs.txt
+.venv-docs/bin/zensical build --clean
+.venv-docs/bin/zensical serve
+```
+
+The static build is written to `site/`. To prepare it for branch publishing,
+run `touch site/.nojekyll` after the build. Copy the contents of `site/` to the
+root of `gh-pages`, including the marker, and select that branch and root
+folder in GitHub Pages settings.
+
 ## Local Order Transport
 
 The [SHM order transport](docs/order-shm.md) sends New, Cancel, and Replace
 commands between local processes. The [TCP gateway](docs/order-gateway.md)
-feeds the ring from multiple clients. Run `make run-shm-test run-gateway-test`
-to check both paths independently of the matching engine.
+feeds the ring from multiple clients. The [matching gateway](docs/matching-gateway.md)
+consumes commands, calls the engine, and publishes private results and public
+trades and quotes on separate rings. The TCP gateway can return the results
+to the originating client sessions. The [public TCP distributor](docs/market-data.md)
+serves sequenced trades and quotes with snapshot recovery for one matching
+partition. Run `make run-market-data-test` for public feed coverage.
+Run `make run-matching-gateway-test` for the complete path, or
+`make run-shm-test run-gateway-test` for transport tests.
 
 ## Opening and Closing Prices
 
@@ -631,7 +655,7 @@ SIMX/
 │   └── ...
 │
 ├── docs/
-│   └── matching_engine_docs.md
+│   └── matchingEngine.md
 │
 └── README.md
 ```

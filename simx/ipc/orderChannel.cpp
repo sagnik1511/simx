@@ -15,11 +15,16 @@
 namespace simx::ipc {
 namespace {
 
-constexpr std::uint32_t magic = 0x53494d58;
-constexpr std::uint32_t version = 2;
+template <typename Record>
+constexpr std::uint32_t channelMagic =
+    std::is_same_v<Record, OrderCommand> ? 0x53494d58 :
+    std::is_same_v<Record, OrderResult> ? 0x53494d52 : 0x53494d4d;
+template <typename Record>
+constexpr std::uint32_t channelVersion = std::is_same_v<Record, MarketData> ? 5 : 3;
 static_assert((OrderChannel::capacity & (OrderChannel::capacity - 1)) == 0);
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+static_assert(std::atomic<bool>::is_always_lock_free);
 
 int openSharedObject() {
   static std::atomic<unsigned> nextId{0};
@@ -43,33 +48,57 @@ int openSharedObject() {
   }
 }
 
-} // namespace
-
-struct OrderChannel::State {
+template <typename Record>
+struct RingState {
   std::uint32_t magic{};
   std::atomic<std::uint32_t> version{0};
   std::uint32_t capacity{};
-  std::uint32_t commandSize{};
+  std::uint32_t recordSize{};
   alignas(128) std::atomic<std::uint64_t> writePosition{0};
   alignas(128) std::atomic<std::uint64_t> readPosition{0};
-  alignas(128) std::array<OrderCommand, OrderChannel::capacity> commands{};
+  alignas(128) std::array<Record, SharedRing<Record>::capacity> records{};
 };
 
-OrderChannel::OrderChannel(int descriptor, State *state) noexcept
+struct SharedQuote {
+  std::atomic<std::uint64_t> eventNs{0};
+  std::atomic<std::uint64_t> price{0};
+  std::atomic<std::uint64_t> quantity{0};
+  std::atomic<std::uint64_t> askPrice{0};
+  std::atomic<std::uint64_t> askQuantity{0};
+};
+
+} // namespace
+
+template <typename Record>
+struct SharedRing<Record>::State : RingState<Record> {};
+
+template <>
+struct SharedRing<MarketData>::State : RingState<MarketData> {
+  alignas(128) std::atomic<std::uint64_t> snapshotVersion{0};
+  std::atomic<std::uint64_t> watermark{0};
+  std::array<SharedQuote, INSTRUMENT_REGISTRY_SIZE> quotes{};
+  alignas(128) std::atomic<bool> wakeArmed{false};
+};
+
+template <typename Record>
+SharedRing<Record>::SharedRing(int descriptor, State *state) noexcept
     : descriptor_(descriptor), state_(state) {}
 
-OrderChannel::OrderChannel(OrderChannel &&other) noexcept
+template <typename Record>
+SharedRing<Record>::SharedRing(SharedRing &&other) noexcept
     : descriptor_(std::exchange(other.descriptor_, -1)),
       state_(std::exchange(other.state_, nullptr)) {}
 
-OrderChannel::~OrderChannel() {
+template <typename Record>
+SharedRing<Record>::~SharedRing() {
   if (state_ != nullptr) {
     munmap(state_, sizeof(State));
     close(descriptor_);
   }
 }
 
-std::size_t OrderChannel::backingSize() {
+template <typename Record>
+std::size_t SharedRing<Record>::backingSize() {
   const long pageSize = sysconf(_SC_PAGESIZE);
   if (pageSize <= 0) {
     throw std::runtime_error("Cannot determine shared-memory page size");
@@ -79,7 +108,8 @@ std::size_t OrderChannel::backingSize() {
   return ((sizeof(State) + page - 1) / page) * page;
 }
 
-OrderChannel OrderChannel::map(int descriptor) {
+template <typename Record>
+SharedRing<Record> SharedRing<Record>::map(int descriptor) {
   void *region = mmap(nullptr, sizeof(State), PROT_READ | PROT_WRITE, MAP_SHARED,
                       descriptor, 0);
   if (region == MAP_FAILED) {
@@ -87,10 +117,11 @@ OrderChannel OrderChannel::map(int descriptor) {
     close(descriptor);
     throw std::system_error(error, std::generic_category(), "mmap order channel");
   }
-  return OrderChannel(descriptor, static_cast<State *>(region));
+  return SharedRing(descriptor, static_cast<State *>(region));
 }
 
-OrderChannel OrderChannel::create() {
+template <typename Record>
+SharedRing<Record> SharedRing<Record>::create() {
   const auto size = backingSize();
   const int fd = openSharedObject();
   if (ftruncate(fd, static_cast<off_t>(size)) != 0) {
@@ -101,14 +132,15 @@ OrderChannel OrderChannel::create() {
 
   auto channel = map(fd);
   channel.state_ = ::new (channel.state_) State{};
-  channel.state_->magic = magic;
+  channel.state_->magic = channelMagic<Record>;
   channel.state_->capacity = capacity;
-  channel.state_->commandSize = sizeof(OrderCommand);
-  channel.state_->version.store(version, std::memory_order_release);
+  channel.state_->recordSize = sizeof(Record);
+  channel.state_->version.store(channelVersion<Record>, std::memory_order_release);
   return channel;
 }
 
-OrderChannel OrderChannel::attach(int descriptor) {
+template <typename Record>
+SharedRing<Record> SharedRing<Record>::attach(int descriptor) {
   struct stat fileInfo {};
   if (fstat(descriptor, &fileInfo) != 0) {
     throw std::system_error(errno, std::generic_category(), "fstat order channel");
@@ -123,35 +155,111 @@ OrderChannel OrderChannel::attach(int descriptor) {
   }
   auto channel = map(copy);
   const auto &header = *channel.state_;
-  if (header.version.load(std::memory_order_acquire) != version || header.magic != magic ||
-      header.capacity != capacity || header.commandSize != sizeof(OrderCommand)) {
+  if (header.version.load(std::memory_order_acquire) != channelVersion<Record> || header.magic != channelMagic<Record> ||
+      header.capacity != capacity || header.recordSize != sizeof(Record)) {
     throw std::invalid_argument("Incompatible SHM order channel");
   }
   return channel;
 }
 
-bool OrderChannel::trySend(const OrderCommand &command) noexcept {
+template <typename Record>
+bool SharedRing<Record>::trySend(const Record &record) noexcept {
   auto &state = *state_;
   const auto write = state.writePosition.load(std::memory_order_relaxed);
   if (write - state.readPosition.load(std::memory_order_acquire) == capacity) {
     return false;
   }
 
-  state.commands[write & (capacity - 1)] = command;
+  state.records[write & (capacity - 1)] = record;
   state.writePosition.store(write + 1, std::memory_order_release);
   return true;
 }
 
-bool OrderChannel::tryReceive(OrderCommand &command) noexcept {
+template <typename Record>
+bool SharedRing<Record>::tryReceive(Record &record) noexcept {
   auto &state = *state_;
   const auto read = state.readPosition.load(std::memory_order_relaxed);
   if (read == state.writePosition.load(std::memory_order_acquire)) {
     return false;
   }
 
-  command = state.commands[read & (capacity - 1)];
+  record = state.records[read & (capacity - 1)];
   state.readPosition.store(read + 1, std::memory_order_release);
   return true;
 }
+
+bool commitMarketData(MarketDataChannel &channel, std::uint64_t sequence,
+                      const MarketData *changedQuote) noexcept {
+  auto &state = *channel.state_;
+  const auto version = state.snapshotVersion.load(std::memory_order_relaxed);
+  state.snapshotVersion.store(version + 1, std::memory_order_relaxed);
+  if (changedQuote) {
+    auto &quote = state.quotes[changedQuote->instrumentId];
+    quote.eventNs.store(changedQuote->eventNs, std::memory_order_release);
+    quote.price.store(changedQuote->price, std::memory_order_release);
+    quote.quantity.store(changedQuote->quantity, std::memory_order_release);
+    quote.askPrice.store(changedQuote->askPrice, std::memory_order_release);
+    quote.askQuantity.store(changedQuote->askQuantity, std::memory_order_release);
+  }
+  state.watermark.store(sequence, std::memory_order_release);
+  state.snapshotVersion.store(version + 2, std::memory_order_release);
+  return state.wakeArmed.exchange(false, std::memory_order_acq_rel);
+}
+
+bool armMarketWake(MarketDataChannel &channel, std::uint64_t sequence) noexcept {
+  auto &state = *channel.state_;
+  // The paired exchanges order arming against publishing. If the publisher
+  // committed first, this read sees its release before checking for work.
+  state.wakeArmed.exchange(true, std::memory_order_acq_rel);
+  const auto read = state.readPosition.load(std::memory_order_relaxed);
+  if (state.writePosition.load(std::memory_order_acquire) != read ||
+      state.watermark.load(std::memory_order_acquire) > sequence) {
+    disarmMarketWake(channel);
+    return false;
+  }
+  return true;
+}
+
+void disarmMarketWake(MarketDataChannel &channel) noexcept {
+  // Preserve a commit's release ordering when clearing the flag before rearming.
+  channel.state_->wakeArmed.exchange(false, std::memory_order_acq_rel);
+}
+
+std::uint64_t marketWatermark(const MarketDataChannel &channel) noexcept {
+  return channel.state_->watermark.load(std::memory_order_acquire);
+}
+
+bool tryReadQuoteSnapshot(const MarketDataChannel &channel, QuoteSnapshot &snapshot) noexcept {
+  const auto &state = *channel.state_;
+  const auto version = state.snapshotVersion.load(std::memory_order_acquire);
+  if (version & 1) {
+    return false;
+  }
+
+  QuoteSnapshot candidate{};
+  candidate.sequence = state.watermark.load(std::memory_order_acquire);
+  for (std::uint16_t instrument = 0; instrument < candidate.quotes.size(); ++instrument) {
+    const auto &shared = state.quotes[instrument];
+    auto &quote = candidate.quotes[instrument];
+    quote.eventNs = shared.eventNs.load(std::memory_order_acquire);
+    quote.price = shared.price.load(std::memory_order_acquire);
+    quote.quantity = shared.quantity.load(std::memory_order_acquire);
+    quote.askPrice = shared.askPrice.load(std::memory_order_acquire);
+    quote.askQuantity = shared.askQuantity.load(std::memory_order_acquire);
+    quote.instrumentId = instrument;
+    quote.type = MarketEventType::Quote;
+  }
+  // Any field observed from a newer write also orders that write's odd version
+  // before this check, even when the writer has not completed the update yet.
+  if (state.snapshotVersion.load(std::memory_order_acquire) != version) {
+    return false;
+  }
+  snapshot = candidate;
+  return true;
+}
+
+template class SharedRing<OrderCommand>;
+template class SharedRing<OrderResult>;
+template class SharedRing<MarketData>;
 
 } // namespace simx::ipc

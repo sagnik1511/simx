@@ -145,7 +145,8 @@ void waitForChild(pid_t child, bool expectedSuccess) {
 }
 
 template <typename Setup, typename Exercise>
-void withGateway(const GatewayOptions &options, Setup setup, Exercise exercise) {
+void withGateway(const GatewayOptions &options, Setup setup, Exercise exercise,
+                 bool privateResponses = false) {
   Fd listener(openOrderListener(0));
   sockaddr_in address{};
   socklen_t size = sizeof(address);
@@ -164,9 +165,14 @@ void withGateway(const GatewayOptions &options, Setup setup, Exercise exercise) 
     try {
       auto channel = receiveOrderChannel(gatewayControl.get());
       setup();
-      runOrderGateway(listener.get(), gatewayControl.get(), channel,
-                      {{10, testToken(10)}, {20, testToken(20)}, {30, testToken(30)}},
-                      options);
+      const std::vector<ParticipantCredential> credentials{
+          {10, testToken(10)}, {20, testToken(20)}, {30, testToken(30)}};
+      if (privateResponses) {
+        auto responses = receiveOrderResponseChannel(gatewayControl.get());
+        runOrderGateway(listener.get(), gatewayControl.get(), channel, credentials, options, &responses);
+      } else {
+        runOrderGateway(listener.get(), gatewayControl.get(), channel, credentials, options);
+      }
     } catch (const std::exception &error) {
       std::cerr << error.what() << '\n';
       _exit(1);
@@ -306,6 +312,40 @@ void testClientLogin() {
   });
 }
 
+void testClientReceivesResult() {
+  withGateway({}, [] {}, [](const sockaddr_in &address, OrderChannel &receiver, int control) {
+    shareOrderChannel(control, receiver);
+    auto responses = OrderResponseChannel::create();
+    shareOrderResponseChannel(control, responses);
+    auto client = OrderClient::login(ntohs(address.sin_port), {10, testToken(10)});
+    client.submit(ClientNewLimitOrder{0x0102030405060708ULL, 3, OrderSide::Buy, 50, 6});
+    const auto request = receive(receiver);
+
+    OrderResult reply{};
+    reply.participantId = request.participantId;
+    reply.sessionId = request.sessionId;
+    reply.requestId = request.requestId;
+    reply.ingressSequence = request.ingressSequence;
+    reply.instrumentId = request.instrumentId;
+    reply.action = request.action;
+    reply.status = ResponseStatus::PartiallyFilled;
+    reply.orderId = 88;
+    reply.filledQuantity = 4;
+    reply.workingQuantity = 2;
+    reply.responseNs = 0x0102030405060708ULL;
+    require(responses.trySend(reply), "Publish an order response on shared memory");
+
+    const auto received = client.receive();
+    require(received.participantId == 10 && received.requestId == reply.requestId &&
+                received.ingressSequence == reply.ingressSequence && received.instrumentId == 3 &&
+                received.action == OrderAction::New && received.status == ResponseStatus::PartiallyFilled &&
+                received.rejectReason == RejectReason::None && received.orderId == 88 &&
+                received.filledQuantity == 4 && received.workingQuantity == 2 &&
+                received.responseNs == reply.responseNs,
+            "C++ client decodes its private TCP order result");
+  }, true);
+}
+
 void testAuthenticationAndTimeouts() {
   GatewayOptions options;
   options.idleTimeout = std::chrono::milliseconds(650);
@@ -415,6 +455,8 @@ int main() try {
   std::cout << "TCP ordering and SHM backpressure passed" << std::endl;
   testClientLogin();
   std::cout << "Client login and session participants passed" << std::endl;
+  testClientReceivesResult();
+  std::cout << "Private TCP order result passed" << std::endl;
   testAuthenticationAndTimeouts();
   std::cout << "Authentication and both connection deadlines passed" << std::endl;
   testAcceptBackoff();

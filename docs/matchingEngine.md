@@ -636,7 +636,7 @@ Timestamp
 
 # 18. Benchmarking
 
-Use [the warmup benchmark](../benchmarks/warmup.cpp) to compare first resting
+Use [the warmup benchmark](https://github.com/sagnik1511/simx/blob/main/benchmarks/warmup.cpp) to compare first resting
 orders with lazy and preallocated books and to check index growth under
 65,536 simultaneous live orders. The benchmark also checks that teardown
 releases the book allocations while resting orders remain caller-owned.

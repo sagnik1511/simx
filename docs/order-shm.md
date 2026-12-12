@@ -75,3 +75,15 @@ uses a socket pair for descriptor handoff and sends all order records over SHM.
 
 The [TCP gateway](order-gateway.md) accepts multiple client connections and
 publishes their complete commands through one writer on the SHM ring.
+
+The [matching gateway](matching-gateway.md) consumes the order ring and
+publishes a correlated result to a second SPSC ring for each command.
+
+The private result ring and the public market data ring have distinct shared
+memory type tags. Each has 1,024 slots of 64 bytes. The matching gateway
+[guide](matching-gateway.md) describes their records and consumers.
+
+The [public TCP distributor](market-data.md) is the sole public-ring consumer
+in TCP feed mode. It reads the quote snapshot and sequence watermark stored
+alongside the event ring. Use matching builds for the public publisher and
+consumer. The public ring uses a separate ABI version.

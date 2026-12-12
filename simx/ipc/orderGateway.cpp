@@ -6,6 +6,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <limits>
+#include <memory>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <optional>
@@ -82,7 +83,8 @@ std::uint64_t readBigEndian(const std::uint8_t *bytes, std::size_t offset) noexc
   return value;
 }
 
-void writeBigEndian(OrderFrame &frame, std::size_t offset, std::size_t width,
+template <std::size_t Size>
+void writeBigEndian(std::array<std::uint8_t, Size> &frame, std::size_t offset, std::size_t width,
                     std::uint64_t value) noexcept {
   while (width != 0) {
     frame[offset + --width] = static_cast<std::uint8_t>(value);
@@ -113,9 +115,33 @@ std::uint32_t authenticate(const std::uint8_t *frame,
   return difference == 0 ? participant : 0;
 }
 
+OrderResultFrame encodeResult(const OrderResult &result) noexcept {
+  OrderResultFrame frame{};
+  frame[0] = orderResultType;
+  frame[1] = static_cast<std::uint8_t>(result.action);
+  frame[2] = static_cast<std::uint8_t>(result.status);
+  frame[3] = static_cast<std::uint8_t>(result.rejectReason);
+  writeBigEndian(frame, 4, 2, result.instrumentId);
+  writeBigEndian(frame, 6, 8, result.requestId);
+  writeBigEndian(frame, 14, 8, result.orderId);
+  writeBigEndian(frame, 22, 8, result.ingressSequence);
+  writeBigEndian(frame, 30, 8, result.filledQuantity);
+  writeBigEndian(frame, 38, 8, result.workingQuantity);
+  writeBigEndian(frame, 46, 8, result.responseNs);
+  return frame;
+}
+
+struct ReplyQueue {
+  static constexpr std::size_t capacity = 32;
+  std::array<OrderResultFrame, capacity> frames{};
+  std::size_t head = 0;
+  std::size_t size = 0;
+  std::size_t sent = 0;
+};
+
 struct Client {
-  Client(Socket &&input, Clock::time_point now) noexcept
-      : socket(std::move(input)), connectedAt(now), lastReadAt(now) {}
+  Client(Socket &&input, Clock::time_point now, std::uint32_t session) noexcept
+      : socket(std::move(input)), connectedAt(now), lastReadAt(now), sessionId(session) {}
 
   Socket socket;
   Clock::time_point connectedAt;
@@ -125,6 +151,8 @@ struct Client {
   std::size_t used = 0;
   std::size_t consumed = 0;
   std::uint32_t participantId = 0;
+  std::uint32_t sessionId;
+  std::unique_ptr<ReplyQueue> replies;
   std::uint8_t loginReply = 0;
   bool closed = false;
 
@@ -153,6 +181,47 @@ struct Client {
     loginReply = 0;
     closed = count != 1 || participantId == 0;
     return !closed;
+  }
+
+  bool hasReplies() const noexcept { return replies && replies->size != 0; }
+
+  void flushReplies() noexcept {
+    auto &queue = *replies;
+    while (queue.size != 0) {
+      const auto &frame = queue.frames[queue.head];
+      const auto count = send(socket.get(), frame.data() + queue.sent, frame.size() - queue.sent,
+                              MSG_NOSIGNAL);
+      if (count < 0 && errno == EINTR) {
+        continue;
+      }
+      if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        return;
+      }
+      if (count <= 0) {
+        closed = true;
+        return;
+      }
+      queue.sent += static_cast<std::size_t>(count);
+      if (queue.sent == frame.size()) {
+        queue.head = (queue.head + 1) % queue.capacity;
+        --queue.size;
+        queue.sent = 0;
+      }
+    }
+  }
+
+  void enqueueReply(const OrderResult &result) {
+    if (!replies) {
+      replies = std::make_unique<ReplyQueue>();
+    }
+    auto &queue = *replies;
+    if (queue.size == queue.capacity) {
+      closed = true;
+      return;
+    }
+    queue.frames[(queue.head + queue.size) % queue.capacity] = encodeResult(result);
+    ++queue.size;
+    flushReplies();
   }
 
   void receive() {
@@ -206,7 +275,8 @@ int waitForEvents(pollfd *events, nfds_t count, int timeout) {
   return ready;
 }
 
-bool acceptClients(int listener, std::vector<Client> &clients, std::size_t maxClients) {
+bool acceptClients(int listener, std::vector<Client> &clients, std::size_t maxClients,
+                   std::uint32_t &lastSessionId, bool privateReplies) {
   for (std::size_t i = 0; i < acceptsPerTurn && clients.size() < maxClients; ++i) {
     const int fd = accept(listener, nullptr, nullptr);
     if (fd < 0) {
@@ -223,7 +293,16 @@ bool acceptClients(int listener, std::vector<Client> &clients, std::size_t maxCl
     }
     Socket client(fd);
     enableNonblocking(fd);
-    clients.emplace_back(std::move(client), Clock::now());
+    if (privateReplies) {
+      const int noDelay = 1;
+      if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &noDelay, sizeof(noDelay)) < 0) {
+        continue;
+      }
+    }
+    if (lastSessionId == std::numeric_limits<std::uint32_t>::max()) {
+      throw std::overflow_error("TCP order session IDs exhausted");
+    }
+    clients.emplace_back(std::move(client), Clock::now(), ++lastSessionId);
   }
   return true;
 }
@@ -404,6 +483,46 @@ void OrderClient::replace(const ClientReplaceOrder &order) {
   sendFrame(encodeOrderFrame(participantId_, order));
 }
 
+OrderResult OrderClient::receive() try {
+  OrderResultFrame frame{};
+  std::size_t received = 0;
+  while (received < frame.size()) {
+    const auto count = recv(socket_, frame.data() + received, frame.size() - received, 0);
+    if (count < 0 && errno == EINTR) {
+      continue;
+    }
+    if (count < 0) {
+      socketError("Read TCP order result");
+    }
+    if (count == 0) {
+      throw std::runtime_error("TCP order session closed before a complete result");
+    }
+    if (received == 0 && frame[0] != orderResultType) {
+      throw std::runtime_error("Unknown TCP order result type");
+    }
+    received += static_cast<std::size_t>(count);
+  }
+
+  OrderResult result{};
+  result.participantId = participantId_;
+  result.action = static_cast<OrderAction>(frame[1]);
+  result.status = static_cast<ResponseStatus>(frame[2]);
+  result.rejectReason = static_cast<RejectReason>(frame[3]);
+  result.instrumentId = static_cast<std::uint16_t>(readBigEndian<2>(frame.data(), 4));
+  result.requestId = readBigEndian<8>(frame.data(), 6);
+  result.orderId = readBigEndian<8>(frame.data(), 14);
+  result.ingressSequence = readBigEndian<8>(frame.data(), 22);
+  result.filledQuantity = readBigEndian<8>(frame.data(), 30);
+  result.workingQuantity = readBigEndian<8>(frame.data(), 38);
+  result.responseNs = readBigEndian<8>(frame.data(), 46);
+  return result;
+} catch (...) {
+  if (socket_ >= 0) {
+    close(std::exchange(socket_, -1));
+  }
+  throw;
+}
+
 void OrderClient::sendFrame(const OrderFrame &frame) try {
   sendFrameBytes(socket_, frame);
 } catch (...) {
@@ -414,8 +533,9 @@ void OrderClient::sendFrame(const OrderFrame &frame) try {
   throw;
 }
 
-void shareOrderChannel(int control, const OrderChannel &channel) {
-  char token = 'Q';
+namespace {
+
+void shareChannelDescriptor(int control, int fd, char token) {
   iovec payload{&token, 1};
   alignas(cmsghdr) std::array<unsigned char, CMSG_SPACE(sizeof(int))> ancillary{};
   msghdr message{};
@@ -427,7 +547,6 @@ void shareOrderChannel(int control, const OrderChannel &channel) {
   header->cmsg_level = SOL_SOCKET;
   header->cmsg_type = SCM_RIGHTS;
   header->cmsg_len = CMSG_LEN(sizeof(int));
-  const auto fd = channel.descriptor();
   std::memcpy(CMSG_DATA(header), &fd, sizeof(fd));
 
   ssize_t count;
@@ -439,7 +558,7 @@ void shareOrderChannel(int control, const OrderChannel &channel) {
   }
 }
 
-OrderChannel receiveOrderChannel(int control) {
+Socket receiveChannelDescriptor(int control, char expectedToken) {
   char token{};
   iovec payload{&token, 1};
   alignas(cmsghdr) std::array<unsigned char, CMSG_SPACE(sizeof(int))> ancillary{};
@@ -475,11 +594,40 @@ OrderChannel receiveOrderChannel(int control) {
     }
   }
   Socket descriptor(received);
-  if (count != 1 || token != 'Q' || (message.msg_flags & MSG_CTRUNC) != 0 ||
+  if (count != 1 || token != expectedToken || (message.msg_flags & MSG_CTRUNC) != 0 ||
       descriptorCount != 1) {
     throw std::runtime_error("Expected one SHM descriptor on the control socket");
   }
+  return descriptor;
+}
+
+} // namespace
+
+void shareOrderChannel(int control, const OrderChannel &channel) {
+  shareChannelDescriptor(control, channel.descriptor(), 'Q');
+}
+
+OrderChannel receiveOrderChannel(int control) {
+  const auto descriptor = receiveChannelDescriptor(control, 'Q');
   return OrderChannel::attach(descriptor.get());
+}
+
+void shareOrderResponseChannel(int control, const OrderResponseChannel &channel) {
+  shareChannelDescriptor(control, channel.descriptor(), 'R');
+}
+
+OrderResponseChannel receiveOrderResponseChannel(int control) {
+  const auto descriptor = receiveChannelDescriptor(control, 'R');
+  return OrderResponseChannel::attach(descriptor.get());
+}
+
+void shareMarketDataChannel(int control, const MarketDataChannel &channel) {
+  shareChannelDescriptor(control, channel.descriptor(), 'M');
+}
+
+MarketDataChannel receiveMarketDataChannel(int control) {
+  const auto descriptor = receiveChannelDescriptor(control, 'M');
+  return MarketDataChannel::attach(descriptor.get());
 }
 
 int openOrderListener(std::uint16_t port) {
@@ -504,7 +652,8 @@ int openOrderListener(std::uint16_t port) {
 
 void runOrderGateway(int listener, int control, OrderChannel &channel,
                      const std::vector<ParticipantCredential> &credentials,
-                     const GatewayOptions &options) {
+                     const GatewayOptions &options, OrderResponseChannel *responses,
+                     int responseControl) {
   if (options.maxClients == 0 || options.idleTimeout.count() <= 0 ||
       options.partialFrameTimeout.count() <= 0 || options.acceptBackoff.count() <= 0 ||
       credentials.empty()) {
@@ -529,9 +678,11 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
   std::vector<Client> clients;
   clients.reserve(options.maxClients);
   std::vector<pollfd> events;
-  events.reserve(options.maxClients + 2);
+  events.reserve(options.maxClients + 3);
   std::optional<OrderCommand> pending;
   std::uint64_t sequence = 0;
+  std::size_t outstanding = 0;
+  std::uint32_t lastSessionId = 0;
   std::size_t firstClient = 0;
   auto acceptAfter = Clock::time_point::min();
   auto clientDeadline = Clock::time_point::max();
@@ -549,9 +700,23 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
       }
     }
 
+    if (responses && outstanding != 0) {
+      OrderResult result;
+      for (std::size_t i = 0; i < commandsPerTurn * 8 && outstanding != 0 &&
+           responses->tryReceive(result); ++i) {
+        --outstanding;
+        const auto client = std::lower_bound(clients.begin(), clients.end(), result.sessionId,
+            [](const Client &entry, std::uint32_t id) { return entry.sessionId < id; });
+        if (client != clients.end() && client->sessionId == result.sessionId &&
+            client->participantId == result.participantId && !client->closed) {
+          client->enqueueReply(result);
+        }
+      }
+    }
+
     if (pending) {
-      pollfd peer{control, POLLIN, 0};
-      if (waitForEvents(&peer, 1, 0) != 0) {
+      pollfd peers[]{{control, POLLIN, 0}, {responseControl, POLLIN, 0}};
+      if (waitForEvents(peers, 2, 0) != 0) {
         return;
       }
       if (!channel.trySend(*pending)) {
@@ -566,18 +731,20 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
     const bool connectionAvailable = clients.size() < options.maxClients;
     const bool accepting = connectionAvailable && now >= acceptAfter;
     events.push_back({accepting ? listener : -1, POLLIN, 0});
+    events.push_back({responseControl, POLLIN, 0});
     bool bufferedFrame = false;
     for (const auto &client : clients) {
-      const short interest = client.loginReply == 0 ? POLLIN : POLLOUT;
-      events.push_back({client.socket.get(), interest, 0});
-      bufferedFrame |= client.loginReply == 0 && client.available() >= frameSize;
+      const short interest = client.loginReply != 0 ? POLLOUT
+                           : client.hasReplies() ? POLLIN | POLLOUT : POLLIN;
+      events.push_back({client.closed ? -1 : client.socket.get(), interest, 0});
+      bufferedFrame |= client.closed || (client.loginReply == 0 && client.available() >= frameSize);
     }
     const auto nextWake = connectionAvailable && !accepting
                               ? std::min(acceptAfter, clientDeadline)
                               : clientDeadline;
     waitForEvents(events.data(), static_cast<nfds_t>(events.size()),
-                  bufferedFrame ? 0 : waitTimeout(nextWake, now));
-    if (events[0].revents & socketEvents) {
+                  (bufferedFrame || outstanding != 0) ? 0 : waitTimeout(nextWake, now));
+    if ((events[0].revents | events[2].revents) & socketEvents) {
       return;
     }
     if (events[1].revents & (POLLHUP | POLLERR | POLLNVAL)) {
@@ -589,14 +756,20 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
     for (std::size_t i = 0, index = firstClient; i < count;
          ++i, index = index + 1 == count ? 0 : index + 1) {
       auto &client = clients[index];
-      if (client.deadline(options) <= observedAt) {
+      if (client.closed || client.deadline(options) <= observedAt) {
         client.closed = true;
         continue;
       }
-      const auto ready = events[index + 2].revents;
+      const auto ready = events[index + 3].revents;
       if (client.loginReply != 0) {
         if ((ready & (POLLHUP | POLLERR | POLLNVAL | POLLOUT)) == 0 ||
             !client.flushLoginReply()) {
+          continue;
+        }
+      }
+      if (client.hasReplies() && (ready & (POLLOUT | POLLERR | POLLHUP | POLLNVAL))) {
+        client.flushReplies();
+        if (client.closed) {
           continue;
         }
       }
@@ -629,6 +802,8 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
         }
         command.participantId = client.participantId;
         command.ingressSequence = ++sequence;
+        command.sessionId = client.sessionId;
+        outstanding += responses != nullptr;
         command.gatewayReceiveNs = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(receivedAt.time_since_epoch()).count());
         if (!channel.trySend(command)) {
@@ -650,7 +825,7 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
     firstClient = clients.empty() ? 0 : firstClient % clients.size();
 
     if (!pending && (events[1].revents & POLLIN) &&
-        !acceptClients(listener, clients, options.maxClients)) {
+        !acceptClients(listener, clients, options.maxClients, lastSessionId, responses != nullptr)) {
       acceptAfter = Clock::now() + options.acceptBackoff;
     }
     clientDeadline = Clock::time_point::max();

@@ -1,6 +1,6 @@
 # TCP order gateway
 
-[Shared-memory transport](order-shm.md) · [Project context](../CONTEXT.md)
+[Shared-memory transport](order-shm.md) · [Architecture](architecture.md)
 
 The standalone gateway accepts multiple persistent TCP clients on IPv4
 loopback and publishes commands through one SHM writer. A portable
@@ -51,7 +51,7 @@ order.
 If the SHM ring fills, the gateway retains one already-sequenced command and
 pauses TCP reads. It publishes that command before accepting another. A
 successful socket write means the sender's local TCP stack accepted the bytes.
-The demo provides no exchange acknowledgment.
+In matching mode the TCP gateway returns the engine result asynchronously.
 
 The TCP frame is a versioned 48-byte record in big-endian byte order.
 Gateway-generated sequence and time fields appear only on the SHM side.
@@ -96,6 +96,39 @@ Use `submit` for limit and market orders, `cancel` for cancellation, and
 `replace` for modification. Give each connection one caller. The client
 uses blocking I/O and closes the connection on a write error. Order writes
 report local TCP submission.
+
+## Private order results
+
+When the gateway is started with the matching worker's response socket, each
+command receives one result on the same TCP connection. The result is a
+54-byte frame in big-endian order. Use `client.receive()` after submitting
+a command. The call blocks until it reads a complete result or the connection
+fails. Compare the returned request ID with the submitted request.
+
+```cpp
+auto client = OrderClient::login(9000, credential);
+client.submit(ClientNewLimitOrder{1, 0, OrderSide::Buy, 100, 10});
+const auto result = client.receive();
+```
+
+| Offset | Width | Field |
+|---:|---:|---|
+| 0 | 1 | Order result type `0x03` |
+| 1 | 1 | Order action |
+| 2 | 1 | Status |
+| 3 | 1 | Rejection reason |
+| 4 | 2 | Instrument ID |
+| 6 | 8 | Client request ID |
+| 14 | 8 | Exchange order ID |
+| 22 | 8 | Ingress sequence |
+| 30 | 8 | Filled quantity |
+| 38 | 8 | Working quantity |
+| 46 | 8 | Response timestamp, Unix epoch nanoseconds |
+
+Status values 1 through 5 are Accepted, PartiallyFilled, Filled, Cancelled,
+and Rejected. Reason values 0 through 3 are None, InvalidCommand,
+UnknownOrder, and EngineRejected. See the
+[matching gateway guide](matching-gateway.md) to start the response path.
 
 ## Future message framing
 

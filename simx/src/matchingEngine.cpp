@@ -390,3 +390,15 @@ OrderResponse MatchingEngine::modify(const Instrument &symbol, uint64_t orderId,
 
   return execute(symbol, order, executedTrades);
 }
+
+BestPrices MatchingEngine::bestPrices(Instrument symbol) const {
+  BestPrices prices{};
+  const auto &book = orderBooks.at(symbol);
+  if (book && !book->buyPrices.empty()) {
+    prices.bid = *book->buyPrices.rbegin();
+  }
+  if (book && !book->sellPrices.empty()) {
+    prices.ask = *book->sellPrices.begin();
+  }
+  return prices;
+}

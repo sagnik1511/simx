@@ -81,6 +81,29 @@ void testFullAndWraparound() {
   }
 }
 
+void testMarketWake() {
+  auto publisher = MarketDataChannel::create();
+  auto reader = MarketDataChannel::attach(publisher.descriptor());
+
+  require(armMarketWake(reader, 0), "The idle market reader can arm a wake-up");
+  MarketData event{};
+  event.sequence = 1;
+  event.type = MarketEventType::Quote;
+  require(publisher.trySend(event), "Publish a live quote");
+  require(commitMarketData(publisher, 1, &event), "An armed reader needs a wake-up");
+
+  require(!armMarketWake(reader, 0), "Already-published records prevent sleeping");
+  MarketData received{};
+  require(reader.tryReceive(received) && received.sequence == 1, "Drain the live quote");
+  require(armMarketWake(reader, 1), "The reader can rearm after draining the ring");
+  disarmMarketWake(reader);
+  require(!commitMarketData(publisher, 2, nullptr), "A disarmed reader needs no wake-up");
+  require(!armMarketWake(reader, 1), "A new watermark prevents sleep even if its records were dropped");
+
+  require(armMarketWake(reader, 2), "The reader can arm after handling a gap");
+  require(commitMarketData(publisher, 3, nullptr), "A watermark advance can also wake the reader");
+}
+
 void testInvalidDescriptor() {
   const int fd = open("/dev/null", O_RDWR);
   require(fd >= 0, "Opening incompatible test descriptor");
@@ -202,6 +225,7 @@ void testTwoProcesses() {
 int main() try {
   testFullAndWraparound();
   testInvalidDescriptor();
+  testMarketWake();
   testTwoProcesses();
   std::cout << "SHM order transport checks passed\n";
 } catch (const std::exception &error) {

@@ -12,3 +12,7 @@ __pycache__/
 
 # Local simulation data
 /data/
+
+# Zensical build and local environment
+/site/
+/.venv-docs/

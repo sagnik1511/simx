@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
+#include <optional>
 #include <poll.h>
 #include <sstream>
 #include <stdexcept>
@@ -154,7 +155,8 @@ std::vector<ParticipantCredential> loadCredentials(const char *path) {
   return credentials;
 }
 
-void gateway(const char *path, std::string_view portText, const char *credentialsPath) {
+void gateway(const char *path, std::string_view portText, const char *credentialsPath,
+             const char *responsePath) {
   std::uint16_t port = 0;
   const auto parsed = std::from_chars(portText.data(), portText.data() + portText.size(), port);
   if (parsed.ec != std::errc{} || parsed.ptr != portText.data() + portText.size() || port == 0) {
@@ -166,6 +168,17 @@ void gateway(const char *path, std::string_view portText, const char *credential
     throw std::invalid_argument("Credential file contains no participants");
   }
 
+  std::optional<OpenSocket> responsePeer;
+  std::optional<OrderResponseChannel> responses;
+  if (responsePath != nullptr) {
+    responsePeer.emplace(socket(AF_UNIX, SOCK_STREAM, 0));
+    const auto responseAddress = controlAddress(responsePath);
+    if (connect(responsePeer->get(), reinterpret_cast<const sockaddr *>(&responseAddress),
+                sizeof(responseAddress)) != 0) {
+      throw std::system_error(errno, std::generic_category(), "Connect to SHM response publisher");
+    }
+    responses.emplace(receiveOrderResponseChannel(responsePeer->get()));
+  }
   OpenSocket peer(socket(AF_UNIX, SOCK_STREAM, 0));
   const auto address = controlAddress(path);
   if (connect(peer.get(), reinterpret_cast<const sockaddr *>(&address), sizeof(address)) != 0) {
@@ -174,7 +187,8 @@ void gateway(const char *path, std::string_view portText, const char *credential
   auto channel = receiveOrderChannel(peer.get());
   OpenSocket listener(openOrderListener(port));
   std::cout << "Listening on 127.0.0.1:" << port << std::endl;
-  runOrderGateway(listener.get(), peer.get(), channel, credentials);
+  runOrderGateway(listener.get(), peer.get(), channel, credentials, {},
+                  responses ? &*responses : nullptr, responsePeer ? responsePeer->get() : -1);
 }
 
 } // namespace
@@ -182,11 +196,11 @@ void gateway(const char *path, std::string_view portText, const char *credential
 int main(int argc, char **argv) try {
   if (argc == 3 && std::string_view(argv[1]) == "receive") {
     receiveOrders(argv[2]);
-  } else if (argc == 5 && std::string_view(argv[1]) == "gateway") {
-    gateway(argv[2], argv[3], argv[4]);
+  } else if ((argc == 5 || argc == 6) && std::string_view(argv[1]) == "gateway") {
+    gateway(argv[2], argv[3], argv[4], argc == 6 ? argv[5] : nullptr);
   } else {
     std::cerr << "Usage: " << argv[0] << " receive CONTROL_SOCKET\n"
-              << "       " << argv[0] << " gateway CONTROL_SOCKET TCP_PORT CREDENTIALS_FILE\n";
+              << "       " << argv[0] << " gateway CONTROL_SOCKET TCP_PORT CREDENTIALS_FILE [RESPONSE_SOCKET]\n";
     return 1;
   }
 } catch (const std::exception &error) {

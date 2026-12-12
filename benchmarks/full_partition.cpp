@@ -1,0 +1,328 @@
+#include "simx/include/ipc/orderGateway.hpp"
+#include "simx/include/utils/time.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cerrno>
+#include <charconv>
+#include <chrono>
+#include <cstring>
+#include <future>
+#include <iomanip>
+#include <iostream>
+#include <memory>
+#include <netinet/in.h>
+#include <stdexcept>
+#include <string_view>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <system_error>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+using namespace simx::ipc;
+using Clock = std::chrono::steady_clock;
+using Runs = std::vector<std::uint64_t>;
+
+std::uint64_t steadyNs() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+}
+
+void require(bool condition, const char *message) {
+  if (!condition) {
+    throw std::runtime_error(message);
+  }
+}
+
+std::size_t number(std::string_view arg, std::size_t maximum) {
+  std::size_t value = 0;
+  const auto parsed = std::from_chars(arg.data(), arg.data() + arg.size(), value);
+  require(parsed.ec == std::errc{} && parsed.ptr == arg.data() + arg.size() &&
+          value != 0 && value <= maximum, "Invalid port or benchmark workload size");
+  return value;
+}
+
+class Feed {
+public:
+  struct Event {
+    std::uint8_t type;
+    std::uint64_t sequence;
+    std::uint64_t epoch;
+    std::uint64_t price;
+    std::uint64_t quantity;
+    std::uint64_t askPrice;
+    std::uint64_t askQuantity;
+    std::uint64_t receiveSteady;
+    std::uint64_t receiveEpoch;
+  };
+
+  explicit Feed(std::uint16_t port) : fd_(connectFeed(port)) {
+    try {
+      const auto begin = next();
+      require(begin.type == 3, "Expected a public snapshot");
+      for (std::size_t i = 0; i < INSTRUMENT_REGISTRY_SIZE; ++i) {
+        const auto quote = next();
+        require(quote.type == 4 && quote.sequence == begin.sequence, "Invalid snapshot quote");
+      }
+      const auto end = next();
+      require(end.type == 5 && end.sequence == begin.sequence, "Incomplete snapshot");
+      sequence_ = end.sequence;
+    } catch (...) {
+      close(fd_);
+      throw;
+    }
+  }
+
+  Feed(const Feed &) = delete;
+  ~Feed() { close(fd_); }
+
+  Event live(std::uint8_t type) {
+    auto event = next();
+    require(event.type == type && event.sequence == ++sequence_, "Public feed gap or unexpected event");
+    return event;
+  }
+
+private:
+  static int connectFeed(std::uint16_t port) {
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+      throw std::system_error(errno, std::generic_category(), "Create public subscriber socket");
+    }
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons(port);
+    timeval timeout{10, 0};
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0 ||
+        connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) < 0) {
+      const int error = errno;
+      close(fd);
+      throw std::system_error(error, std::generic_category(), "Connect to public feed");
+    }
+    return fd;
+  }
+
+  template <std::size_t Width>
+  static std::uint64_t read(const std::uint8_t *data, std::size_t offset) {
+    std::uint64_t value = 0;
+    for (std::size_t i = 0; i < Width; ++i) {
+      value = (value << 8) | data[offset + i];
+    }
+    return value;
+  }
+
+  void ensure(std::size_t required) {
+    while (end_ - start_ < required) {
+      if (start_ != 0) {
+        end_ -= start_;
+        std::memmove(bytes_.data(), bytes_.data() + start_, end_);
+        start_ = 0;
+      }
+      const auto count = recv(fd_, bytes_.data() + end_, bytes_.size() - end_, 0);
+      receiveSteady_ = steadyNs();
+      receiveEpoch_ = nowNano();
+      if (count < 0 && errno == EINTR) {
+        continue;
+      }
+      require(count > 0, "Public TCP read timed out or disconnected");
+      end_ += static_cast<std::size_t>(count);
+    }
+  }
+
+  Event next() {
+    ensure(1);
+    const auto type = bytes_[start_];
+    std::size_t size;
+    switch (type) {
+    case 1: size = 35; break;
+    case 2:
+    case 4: size = 51; break;
+    case 3:
+    case 5: size = 9; break;
+    default: throw std::runtime_error("Public feed gap or unknown frame");
+    }
+    ensure(size);
+    const auto *frame = bytes_.data() + start_;
+    start_ += size;
+    Event event{};
+    event.type = type;
+    event.sequence = read<8>(frame, 1);
+    event.receiveSteady = receiveSteady_;
+    event.receiveEpoch = receiveEpoch_;
+    if (size >= 35) {
+      require(type == 4 || read<2>(frame, 17) == 0, "Unexpected instrument in the live feed");
+      event.epoch = read<8>(frame, 9);
+      event.price = read<8>(frame, 19);
+      event.quantity = read<8>(frame, 27);
+    }
+    if (size == 51) {
+      event.askPrice = read<8>(frame, 35);
+      event.askQuantity = read<8>(frame, 43);
+    }
+    return event;
+  }
+
+  int fd_;
+  std::array<std::uint8_t, 16 * 1024> bytes_{};
+  std::size_t start_ = 0;
+  std::size_t end_ = 0;
+  std::uint64_t sequence_ = 0;
+  std::uint64_t receiveSteady_ = 0;
+  std::uint64_t receiveEpoch_ = 0;
+};
+
+ParticipantCredential credentials(std::uint32_t participant) {
+  ParticipantCredential credential{participant, {}};
+  credential.token[0] = static_cast<std::uint8_t>(participant);
+  credential.token.back() = 119;
+  return credential;
+}
+
+struct PublicTimings {
+  Runs clientToTrade, clientToQuote, tradeToReader, quoteToReader;
+};
+
+PublicTimings measurePublic(Feed &feed, const std::vector<std::atomic<std::uint64_t>> &sent,
+                            std::uint64_t quantityLeft) {
+  const auto count = sent.size();
+  PublicTimings data{Runs(count), Runs(count), Runs(count), Runs(count)};
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto trade = feed.live(1);
+    require(trade.quantity > 0 && trade.quantity <= count && trade.price == 100,
+            "Trade payload differs");
+    const auto index = trade.quantity - 1;
+    const auto start = sent[index].load(std::memory_order_acquire);
+    require(start != 0 && trade.receiveSteady >= start && trade.receiveEpoch >= trade.epoch &&
+            data.clientToTrade[index] == 0, "Missing send timestamp, duplicate trade or clock jump");
+    data.clientToTrade[index] = trade.receiveSteady - start;
+    data.tradeToReader[index] = trade.receiveEpoch - trade.epoch;
+
+    const auto quote = feed.live(2);
+    quantityLeft -= trade.quantity;
+    require(quote.askPrice == 100 && quote.askQuantity == quantityLeft &&
+            quote.receiveSteady >= start && quote.receiveEpoch >= quote.epoch, "Quote payload differs");
+    data.clientToQuote[index] = quote.receiveSteady - start;
+    data.quoteToReader[index] = quote.receiveEpoch - quote.epoch;
+  }
+  require(quantityLeft == 1, "Unexpected remaining liquidity");
+  return data;
+}
+
+void merge(Runs &all, const Runs &samples) {
+  all.insert(all.end(), samples.begin(), samples.end());
+}
+
+void printStats(const char *name, Runs &runs) {
+  std::sort(runs.begin(), runs.end());
+  const auto last = runs.size() - 1;
+  std::cout << name << ',' << runs.size() << ',' << runs[last * 50 / 100] << ','
+            << runs[last * 99 / 100] << ',' << runs[last * 999 / 1000] << ',' << runs.back() << ",\n";
+}
+
+} // namespace
+
+int main(int argc, char **argv) try {
+  require(argc == 6,
+          "Usage: full_partition ORDER_PORT PUBLIC_PORT SENDERS ORDERS_PER_SENDER SUBSCRIBERS");
+  const auto orderPort = static_cast<std::uint16_t>(number(argv[1], 65535));
+  const auto publicPort = static_cast<std::uint16_t>(number(argv[2], 65535));
+  const auto senders = number(argv[3], 64);
+  const auto perSender = number(argv[4], 250000);
+  const auto count = senders * perSender;
+  const auto subscriberCount = number(argv[5], 8);
+  const std::uint64_t initialQuantity = (static_cast<std::uint64_t>(count) * (count + 1)) / 2
+                                        + senders + 1;
+  std::vector<std::unique_ptr<Feed>> feeds;
+  feeds.reserve(subscriberCount);
+  for (std::size_t subscriber = 0; subscriber < subscriberCount; ++subscriber) {
+    feeds.push_back(std::make_unique<Feed>(publicPort));
+  }
+  auto maker = OrderClient::login(orderPort, credentials(1));
+  maker.submit(ClientNewLimitOrder{1, 0, OrderSide::Sell, 100, initialQuantity});
+  require(maker.receive().status == ResponseStatus::Accepted, "Resting liquidity was rejected");
+  for (auto &feed : feeds) {
+    require(feed->live(2).askQuantity == initialQuantity, "Initial quote differs");
+  }
+
+  std::vector<OrderClient> clients;
+  clients.reserve(senders);
+  for (std::size_t i = 0; i < senders; ++i) {
+    auto &client = clients.emplace_back(OrderClient::login(orderPort, credentials(i + 2)));
+    client.submit(ClientNewMarketOrder{0, 0, OrderSide::Buy, 1});
+    require(client.receive().filledQuantity == 1, "Warmup market order was not filled");
+    for (auto &feed : feeds) {
+      require(feed->live(1).quantity == 1, "Warmup trade differs");
+      require(feed->live(2).askQuantity == initialQuantity - i - 1, "Warmup quote differs");
+    }
+  }
+
+  std::vector<std::atomic<std::uint64_t>> sent(count);
+  for (auto &stamp : sent) {
+    stamp.store(0, std::memory_order_relaxed);
+  }
+  Runs orderToReply(count), engineToReply(count);
+  std::vector<std::future<void>> writers;
+  writers.reserve(senders);
+
+  std::cout << "ready" << std::endl;
+  require(std::cin.get() != EOF, "Benchmark runner closed before start");
+  const auto workloadStart = steadyNs();
+  std::vector<std::future<PublicTimings>> readers;
+  readers.reserve(subscriberCount);
+  for (auto &feed : feeds) {
+    readers.push_back(std::async(std::launch::async, [&, feed = feed.get()] {
+      return measurePublic(*feed, sent, initialQuantity - senders);
+    }));
+  }
+  for (std::size_t client = 0; client < senders; ++client) {
+    writers.push_back(std::async(std::launch::async, [&, client] {
+      auto &session = clients[client];
+      for (std::size_t n = 0; n < perSender; ++n) {
+        const auto index = client * perSender + n;
+        const auto quantity = index + 1;
+        const ClientNewMarketOrder order{quantity, 0, OrderSide::Buy, quantity};
+        const auto start = steadyNs();
+        sent[index].store(start, std::memory_order_release);
+        session.submit(order);
+        const auto reply = session.receive();
+        const auto observed = steadyNs();
+        const auto observedEpoch = nowNano();
+        require(reply.requestId == quantity && reply.filledQuantity == quantity &&
+                reply.workingQuantity == 0 && reply.status == ResponseStatus::Filled &&
+                reply.responseNs <= observedEpoch, "Private order result or timestamp differs");
+        orderToReply[index] = observed - start;
+        engineToReply[index] = observedEpoch - reply.responseNs;
+      }
+    }));
+  }
+  for (auto &writer : writers) {
+    writer.get();
+  }
+  for (auto &reader : readers) {
+    reader.wait();
+  }
+  const auto elapsedNs = steadyNs() - workloadStart;
+  auto publicTimings = readers.front().get();
+  for (std::size_t i = 1; i < readers.size(); ++i) {
+    const auto samples = readers[i].get();
+    merge(publicTimings.clientToTrade, samples.clientToTrade);
+    merge(publicTimings.clientToQuote, samples.clientToQuote);
+    merge(publicTimings.tradeToReader, samples.tradeToReader);
+    merge(publicTimings.quoteToReader, samples.quoteToReader);
+  }
+
+  printStats("order_to_reply", orderToReply);
+  printStats("order_to_public_trade", publicTimings.clientToTrade);
+  printStats("order_to_public_quote", publicTimings.clientToQuote);
+  printStats("engine_result_to_reply", engineToReply);
+  printStats("engine_trade_to_public_trade", publicTimings.tradeToReader);
+  printStats("engine_quote_to_public_quote", publicTimings.quoteToReader);
+  std::cout << std::fixed << std::setprecision(1)
+            << "throughput," << count << ",,,,," << count * 1e9 / elapsedNs << '\n';
+} catch (const std::exception &error) {
+  std::cerr << error.what() << '\n';
+  return 1;
+}

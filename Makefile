@@ -72,3 +72,27 @@ benchmarks/gateway_latency: benchmarks/gateway_latency.cpp $(GATEWAY_SRC) $(GATE
 
 run-gateway-benchmark: benchmarks/gateway_latency
 	$(BIN_DIR)/benchmarks/gateway_latency
+
+.PHONY: matching-gateway run-matching-gateway-test
+matching-gateway: matching-gateway.cpp $(SRC) $(GATEWAY_SRC) $(GATEWAY_HEADERS)
+	@mkdir -p $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $(BIN_DIR)/$@
+
+run-matching-gateway-test: matching-gateway order-transport
+	python3 tests/matching_gateway.py "$(BIN_DIR)"
+
+.PHONY: market-data-distributor run-market-data-test
+market-data-distributor: market-data-distributor.cpp $(GATEWAY_SRC) $(GATEWAY_HEADERS)
+	@mkdir -p $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $(BIN_DIR)/$@
+
+run-market-data-test: market-data-distributor matching-gateway order-transport
+	python3 -B tests/market_data.py "$(BIN_DIR)"
+
+.PHONY: benchmarks/full_partition run-full-partition-benchmark
+benchmarks/full_partition: benchmarks/full_partition.cpp $(GATEWAY_SRC) $(GATEWAY_HEADERS)
+	@mkdir -p $(BIN_DIR)/benchmarks
+	$(CXX) $(CXXFLAGS) -pthread $(filter %.cpp,$^) -o $(BIN_DIR)/$@
+
+run-full-partition-benchmark: benchmarks/full_partition matching-gateway order-transport market-data-distributor
+	python3 -B benchmarks/full_partition.py "$(BIN_DIR)" $(BENCHMARK_ARGS)

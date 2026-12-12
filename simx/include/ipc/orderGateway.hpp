@@ -9,6 +9,7 @@
 namespace simx::ipc {
 
 using OrderFrame = std::array<std::uint8_t, 48>;
+using OrderResultFrame = std::array<std::uint8_t, 54>;
 using OrderToken = std::array<std::uint8_t, 32>;
 
 // Client requests contain only the values needed to describe the operation.
@@ -48,6 +49,7 @@ struct ParticipantCredential {
 
 // Each login response consists of one type byte and has no payload.
 enum class LoginResponseType : std::uint8_t { Ack = 1, Reject = 2 };
+constexpr std::uint8_t orderResultType = 3;
 
 // One blocking IPv4 loopback connection, owned and used by one caller.
 class OrderClient {
@@ -64,6 +66,7 @@ public:
   void submit(const ClientNewMarketOrder &order);
   void cancel(const ClientCancelOrder &order);
   void replace(const ClientReplaceOrder &order);
+  OrderResult receive();
 
 private:
   OrderClient(int socket, std::uint32_t participantId) noexcept;
@@ -96,6 +99,10 @@ bool decodeOrderFrame(const OrderFrame &frame, OrderCommand &command) noexcept;
 // Exchange a descriptor over the gateway's dedicated Unix control connection.
 void shareOrderChannel(int control, const OrderChannel &channel);
 OrderChannel receiveOrderChannel(int control);
+void shareOrderResponseChannel(int control, const OrderResponseChannel &channel);
+OrderResponseChannel receiveOrderResponseChannel(int control);
+void shareMarketDataChannel(int control, const MarketDataChannel &channel);
+MarketDataChannel receiveMarketDataChannel(int control);
 
 // Returns an owned IPv4 loopback listener. Port zero selects a free port.
 int openOrderListener(std::uint16_t port);
@@ -104,7 +111,8 @@ int openOrderListener(std::uint16_t port);
 // The listener and control descriptors remain caller-owned.
 void runOrderGateway(int listener, int control, OrderChannel &channel,
                      const std::vector<ParticipantCredential> &credentials,
-                     const GatewayOptions &options = {});
+                     const GatewayOptions &options = {},
+                     OrderResponseChannel *responses = nullptr, int responseControl = -1);
 
 } // namespace simx::ipc
 

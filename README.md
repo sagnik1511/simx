@@ -387,10 +387,11 @@ python3 -m venv .venv-docs
 .venv-docs/bin/zensical serve
 ```
 
-The static build is written to `site/`. To prepare it for branch publishing,
-run `touch site/.nojekyll` after the build. Copy the contents of `site/` to the
-root of `gh-pages`, including the marker, and select that branch and root
-folder in GitHub Pages settings.
+The [docs workflow](.github/workflows/docs.yml) builds and publishes the
+generated `site/` to GitHub Pages on pushes to `main`. In the
+[repository Pages settings](https://github.com/sagnik1511/simx/settings/pages),
+set **Build and deployment → Source** to **GitHub Actions**. After the first
+successful deployment, open the [SIMX docs](https://sagnik1511.github.io/simx/).
 
 ## Local Order Transport
 

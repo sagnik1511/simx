@@ -1,0 +1,77 @@
+# Shared-memory order transport
+
+The local order transport carries New, Cancel, and Replace commands from one
+sender process to one receiver process. It can be built and exercised
+independently of the matching engine.
+
+## Set up a channel
+
+1. The receiver creates and initializes an `OrderChannel`. It passes the
+   borrowed descriptor from `descriptor()` to the sender using a local Unix
+   socket and `SCM_RIGHTS`.
+2. The sender calls `OrderChannel::attach(fd)` with the received descriptor.
+   Attach validates the mapping size and protocol version. The sender can close
+   the received descriptor after attaching because the channel owns a duplicate.
+3. The sender calls `trySend(command)`. The receiver polls
+   `tryReceive(command)`. The endpoints must have matching builds of the
+   native ABI and use one producer and one consumer for the lifetime of a ring.
+
+The backing POSIX shared-memory object is unlinked at creation. It stays
+available via the descriptor and mappings until the last reference closes.
+Create a fresh channel when replacing an endpoint. A send acknowledges enqueue
+only. It conveys no order acceptance or execution outcome.
+[POSIX shared memory on Linux](https://man7.org/linux/man-pages/man3/shm_open.3.html) ·
+[macOS shared-memory reference](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/shm_open.2.html)
+
+## Send and receive
+
+The ring has 1,024 slots of 64 bytes. Each record contains a request ID, an
+exchange order ID, participant and instrument IDs, integer price ticks and
+quantity, the order action, and optional ingress sequence and gateway receive time in nanoseconds. New uses side and order kind. Cancel and
+Replace identify a live order by its exchange order ID. Keep unused fields
+zero. The transport preserves the fields verbatim. Order validation belongs
+to the application consuming the record.
+
+```cpp
+#include "simx/include/ipc/orderChannel.hpp"
+
+using namespace simx::ipc;
+
+// Sender, after receiving the descriptor.
+auto sender = OrderChannel::attach(fd);
+OrderCommand command{};
+command.requestId = 1;
+command.participantId = 7;
+command.instrumentId = 0;
+command.action = OrderAction::New;
+command.side = OrderSide::Buy;
+command.kind = OrderKind::Limit;
+command.priceTicks = 100;
+command.quantity = 10;
+const bool enqueued = sender.trySend(command);
+
+// Receiver, using the channel it created.
+OrderCommand received{};
+const bool available = receiver.tryReceive(received);
+```
+
+`trySend` returns false when the ring is full. Retry or report backpressure
+at the sender. `tryReceive` returns false when the ring is empty. A successful
+receive yields a copy of the record, allowing the sender to reuse its slot.
+
+## Verify the transport
+
+Run from the repository root.
+
+```sh
+make run-shm-test
+```
+
+The test checks empty and full queues, FIFO order through wraparound,
+incompatible descriptors, and 50,000 commands across two processes. The test
+uses a socket pair for descriptor handoff and sends all order records over SHM.
+
+## TCP gateway
+
+The [TCP gateway](order-gateway.md) accepts multiple client connections and
+publishes their complete commands through one writer on the SHM ring.

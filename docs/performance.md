@@ -2,7 +2,125 @@
 
 [Project overview](../README.md) · [Engine guide](matchingEngine.md) · [Project context](../CONTEXT.md)
 
-Commands in this guide run from the project root. Each measurement describes the workload and revision that produced it. The runs below used an Apple M2 with macOS 26.7.3, Apple Clang 21, and C++17 `-O2`. They measure in-process matching and exclude gateway and network latency.
+Commands in this guide run from the project root. Each measurement describes the workload and revision that produced it. The runs below used an Apple M2 with macOS 26.7.3, Apple Clang 21, and C++17 `-O2`. Engine benchmarks measure in-process matching. The gateway benchmark measures TCP-to-SHM delivery on loopback.
+
+## Mixed TCP orders and compact frame experiment
+
+On December 12, 2026, two series of ten alternating pairs compared the
+48-byte TCP protocol against a compact version selected during authentication.
+The prototype used a one-byte type header, with lengths of 28 bytes for New,
+19 for Cancel, and 35 for Replace. It took participant identity from the
+authenticated session. The average order payload fell from 48 to 27.33 bytes
+at an even action mix, a 43.1% reduction. Authentication used a 48-byte frame
+in both builds.
+
+The workload cycled New, Cancel, and Replace in equal proportions. Both
+builds used pre-encoded messages, the same TCP write schedule, and the same
+cross-process SHM reader. The burst case used 16 orders per write and up to
+384 outstanding orders. Every received order was checked against its expected
+payload and participant. Timing ran from the client TCP write to the SHM read
+on IPv4 loopback. The benchmark exercised transport without a matching engine
+or order acknowledgments.
+
+The table reports medians of the ten trial-level statistics from the second
+series, after reducing partial-frame bookkeeping in the prototype.
+
+| Workload | Orders per trial | p50 fixed → compact | p99 fixed → compact | p99.9 fixed → compact | Orders/s fixed → compact |
+|---|---:|---:|---:|---:|---:|
+| One warm connection, one order outstanding | 20,000 | 56.56 → 56.71 µs | 69.10 → 69.65 µs | 97.81 → 97.60 µs | 17,835 → 17,901 |
+| 24 warm connections, bounded bursts | 98,304 | 49.23 → 51.40 µs | 509.60 → 508.71 µs | 528.29 → 530.85 µs | 1,006,008 → 1,002,700 |
+
+The compact version's burst median was higher in all ten second-series pairs.
+Burst throughput improved in five pairs. Median gateway CPU time across both
+workloads was 0.3861 → 0.3866 seconds per run. The first series also showed
+flat throughput and a higher burst median. The gateway retained the 48-byte
+protocol based on these results. Both series measured small writes on local loopback.
+
+The prototype passed tests for mixed frame lengths, fragmentation, coalescing,
+authenticated identity, an unknown type, and expiration of a partial frame.
+Run the 48-byte mixed baseline from the repository root.
+
+```sh
+make benchmarks/gateway_latency
+./bin/benchmarks/gateway_latency --mixed
+```
+
+## TCP gateway frame decoding
+
+On December 12, 2026, six interleaved trials per build compared the local
+hardened snapshot with direct decoding from the socket buffer. The change
+removes the intermediate order-frame copy and uses fixed-width endian reads.
+The gateway skips compaction when the receive buffer is fully consumed and
+advances through clients without a modulo operation per client. Version 1
+uses 48-byte TCP records and 64-byte SHM commands.
+
+| Workload | Commands per trial | TCP-to-SHM p50 before → after | p99 before → after | p99.9 before → after | Orders/s before → after |
+|---|---:|---:|---:|---:|---:|
+| One warm connection, one order outstanding | 20,000 | 56.37 → 56.42 µs | 70.44 → 69.00 µs | 104.98 → 95.00 µs | 17,889 → 18,020 |
+| 24 warm connections, bounded bursts | 98,304 | 49.02 → 49.06 µs | 506.35 → 508.15 µs | 528.12 → 536.54 µs | 1,013,285 → 1,004,841 |
+
+Values are medians of the trial-level statistics. The sender clocks each TCP
+write and the receiver clocks the SHM read. Bursts use 16 records per write
+with up to 384 commands in flight. Each write shares a start timestamp across
+its records. Matching and acknowledgments are outside the timed path. From
+the first complete-frame decode to the SHM read, the optimized build measured
+0.17 µs median in both workloads and 8.48 µs and 2.69 µs at p99, respectively.
+This interval includes the receiver's observation time and can vary with
+scheduling. Gateway process CPU across the two workloads was 0.385 → 0.382 s
+per run.
+
+Two scratch variants explored the TCP path:
+
+- Padding each frame to 64 bytes moved one-sender p99 from 69.00 to 69.77 µs
+  and burst throughput from 1,004,841 to 992,248 orders/s. Burst p99 was
+  507.75 µs. This probe varied the bytes per frame with the same batching and
+  does not quantify the impact of reducing the frame below 48 bytes.
+- Polling without blocking for up to 80 µs after processing an order moved
+  one-sender p50 from 56.42 to 50.65 µs and p99 from 69.00 to 68.13 µs.
+  Gateway CPU across the workloads rose from 0.382 to 0.554 s per run.
+  The shipped gateway retains the blocking wait.
+
+Run the measured warm workloads and the transport regressions with:
+
+```sh
+make run-gateway-benchmark
+make run-gateway-test run-shm-test
+```
+
+The benchmark emits CSV to stdout and gateway process CPU time to stderr.
+To send CSV to a file, build with `make benchmarks/gateway_latency` and run
+`./bin/benchmarks/gateway_latency > gateway.csv`. Add `--fresh` to measure
+1,200 connections from the start of TCP connect through the first SHM read.
+The current client waits for the login ACK before its first order. The
+historical fresh-connection results below used the earlier handshake.
+
+## TCP gateway and session hardening
+
+On December 12, 2026, six alternating pairs compared the hardened gateway
+with the local gateway snapshot immediately before the idle and partial-frame
+deadlines, descriptor backoff, and participant authentication. The harness used
+a separate gateway process and drained SHM directly. These measurements cover
+loopback delivery through the gateway. Matching and receiver logging were
+outside the measured path.
+
+| Workload | Commands per trial | TCP-to-SHM p50 before → after | p99 before → after | p99.9 before → after | Orders/s before → after |
+|---|---:|---:|---:|---:|---:|
+| One warm connection, one order outstanding | 20,000 | 55.94 → 56.27 µs | 71.15 → 71.58 µs | 98.58 → 97.90 µs | 17,862 → 17,787 |
+| 24 warm connections, bounded bursts | 98,304 | 48.60 → 48.52 µs | 510.00 → 509.79 µs | 531.08 → 524.36 µs | 1,022,546 → 1,017,580 |
+| Fresh TCP connection to its first order | 1,200 | 178.52 → 201.79 µs | 209.38 → 233.71 µs | 282.79 → 293.17 µs | 5,185 → 4,628 |
+
+The timer starts at the sender's TCP write for warm connections and before
+connect for fresh connections. Burst traffic uses 16 frames per write and at
+most 384 in flight. The timestamp for each burst write is shared by its frames.
+The hardened fresh-connection case includes authentication. Its median rose by
+23.27 µs in this comparison. Established throughput differed by less than 1% in
+both workloads.
+
+Using the gateway's complete-frame receive timestamp as the start point, the
+hardened gateway-to-SHM-read p99 was 1.67 µs on one warm connection and 2.25 µs in
+the burst. These samples include the receiver's observation time. The tests
+exercise normal local order traffic. Latency over a network and behavior during
+descriptor exhaustion were outside these timings.
 
 ## Pooled order-book and index nodes
 

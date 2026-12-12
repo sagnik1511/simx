@@ -9,6 +9,7 @@ SIMX is a C++17 simulated exchange with a low-latency, price-time priority match
 | Engine API | [simx/simx.hpp](simx/simx.hpp) and [matchingEngine.hpp](simx/include/matchingEngine.hpp) expose execute, cancel, modify, and LTP operations. |
 | Matching | [matchingEngine.cpp](simx/src/matchingEngine.cpp) maintains per-instrument books, matches against the best opposing price, and removes orders and empty levels. |
 | Order and book types | [ds.hpp](simx/include/ds.hpp) defines orders, responses, trades, price levels, and order locations. [instrRegistry.hpp](simx/include/instrRegistry.hpp) maps numeric instrument IDs to symbols. |
+| Local order transport | [orderChannel.hpp](simx/include/ipc/orderChannel.hpp) exposes independent SHM send and receive endpoints. [The transport guide](docs/order-shm.md) describes descriptor handoff and backpressure. |
 | Session LTP | [ltp.cpp](simx/src/ltp.cpp) loads opening prices and publishes closing snapshots. [sims/sim4.cpp](sims/sim4.cpp) is the multi-instrument session driver with LTP persistence. |
 | Verification | [test.cpp](test.cpp) covers order lifecycle and LTP. [benchmark.cpp](benchmark.cpp) runs four standard workloads. [benchmarks/compare.py](benchmarks/compare.py) compares a Git baseline with the working tree and adds [depth workloads](benchmarks/depth.cpp). |
 | Documentation | [README.md](README.md) describes the project and session workflow. [docs/matchingEngine.md](docs/matchingEngine.md) is the detailed engine guide and contains historical measurements. |
@@ -28,6 +29,8 @@ SIMX is a C++17 simulated exchange with a low-latency, price-time priority match
 | Purpose | Command |
 |---|---|
 | Engine and LTP regression suite | `make run-test` |
+| Cross-process SHM order transport | `make run-shm-test` |
+| Multi-client TCP order gateway | `make run-gateway-test` |
 | Standard single-version benchmark | `make run-benchmark` |
 | Compare with the committed baseline | `python3 benchmarks/compare.py 34e73f6` |
 | Quick benchmark harness check | `python3 benchmarks/compare.py 34e73f6 --trials 1 --iterations 10000` |

@@ -50,3 +50,25 @@ RUN_TARGETS := $(patsubst %.cpp,run-%,$(wildcard *.cpp sims/*.cpp))
 .PHONY: $(RUN_TARGETS)
 $(RUN_TARGETS): run-%: %
 	$(BIN_DIR)/$*
+
+# Order transport is built independently of the matching engine.
+.PHONY: shm-test
+shm-test: shm-test.cpp simx/ipc/orderChannel.cpp simx/include/ipc/orderChannel.hpp
+	@mkdir -p $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $(BIN_DIR)/$@
+
+GATEWAY_SRC := simx/ipc/orderGateway.cpp simx/ipc/orderChannel.cpp
+GATEWAY_HEADERS := simx/include/ipc/orderGateway.hpp simx/include/ipc/orderChannel.hpp
+
+.PHONY: order-transport gateway-test
+order-transport gateway-test: %: %.cpp $(GATEWAY_SRC) $(GATEWAY_HEADERS)
+	@mkdir -p $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $(BIN_DIR)/$@
+
+.PHONY: benchmarks/gateway_latency run-gateway-benchmark
+benchmarks/gateway_latency: benchmarks/gateway_latency.cpp $(GATEWAY_SRC) $(GATEWAY_HEADERS)
+	@mkdir -p $(BIN_DIR)/benchmarks
+	$(CXX) $(CXXFLAGS) -pthread $(filter %.cpp,$^) -o $(BIN_DIR)/$@
+
+run-gateway-benchmark: benchmarks/gateway_latency
+	$(BIN_DIR)/benchmarks/gateway_latency

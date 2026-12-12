@@ -374,6 +374,13 @@ Environment steps / second
 because RL training may require millions or billions of exchange interactions.
 
 ---
+## Local Order Transport
+
+The [SHM order transport](docs/order-shm.md) sends New, Cancel, and Replace
+commands between local processes. The [TCP gateway](docs/order-gateway.md)
+feeds the ring from multiple clients. Run `make run-shm-test run-gateway-test`
+to check both paths independently of the matching engine.
+
 ## Opening and Closing Prices
 
 The multi-instrument simulator loads integer last traded prices from

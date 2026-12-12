@@ -1,0 +1,103 @@
+[data-md-color-scheme="default"] {
+  --simx-field: #fff4df;
+  --simx-mark: #1947de;
+  --simx-text: #172749;
+  --md-primary-fg-color: var(--simx-field);
+  --md-primary-bg-color: var(--simx-text);
+  --md-primary-bg-color--light: #263b62;
+  --md-accent-fg-color: var(--simx-mark);
+  --md-accent-fg-color--transparent: #1947de1a;
+  --md-typeset-a-color: var(--simx-mark);
+}
+
+[data-md-color-scheme="slate"] {
+  --simx-field: #081525;
+  --simx-mark: #48deff;
+  --simx-text: #d8e8f0;
+  --md-primary-fg-color: var(--simx-field);
+  --md-primary-bg-color: var(--simx-text);
+  --md-primary-bg-color--light: #afc9d8;
+  --md-accent-fg-color: var(--simx-mark);
+  --md-accent-fg-color--transparent: #48deff1a;
+  --md-typeset-a-color: var(--simx-mark);
+}
+
+.simx-navbar-cube,
+.simx-hero-cube {
+  display: block;
+  background-color: var(--simx-mark);
+  mask: url("../assets/brand/cube.svg") center / contain no-repeat;
+}
+
+.simx-navbar-cube {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+
+.simx-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: clamp(1.2rem, 6vw, 4rem);
+  min-block-size: 14rem;
+  margin-block: 0 1.5rem;
+  padding: clamp(1.5rem, 5vw, 3.5rem);
+  overflow: hidden;
+  border-radius: 1rem;
+  color: var(--simx-text);
+  background-color: var(--simx-field);
+}
+
+.simx-hero h1 {
+  margin: 0;
+}
+
+.simx-hero p {
+  margin: 0.85rem 0 0;
+  font-size: clamp(0.95rem, 2.3vw, 1.25rem);
+  line-height: 1.35;
+}
+
+.simx-hero-wordmark {
+  display: block;
+  inline-size: min(100%, 19rem);
+  aspect-ratio: 446 / 81;
+  background-color: var(--simx-mark);
+  mask: url("../assets/brand/wordmark.svg") center / contain no-repeat;
+}
+
+.simx-hero-cube {
+  inline-size: clamp(5rem, 17vw, 10rem);
+  aspect-ratio: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .simx-hero-cube {
+    animation: simx-cube-turn 4.5s ease-in-out both;
+  }
+}
+
+@keyframes simx-cube-turn {
+  to { transform: rotate(1turn); }
+}
+
+@media (max-width: 35rem) {
+  .simx-hero {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+  }
+
+  .simx-hero-text {
+    inline-size: 100%;
+  }
+
+  .simx-hero-wordmark {
+    inline-size: min(100%, 15rem);
+    margin-inline: auto;
+  }
+
+  .simx-hero-cube {
+    grid-row: 1;
+  }
+}

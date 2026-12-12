@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="304" viewBox="0 0 1120 304" role="img" aria-labelledby="title">
+  <title id="title">SIMX · Low-latency exchange simulator</title>
+  <defs>
+    <clipPath id="banner"><rect width="1120" height="304" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#banner)">
+    <rect width="1120" height="304" fill="#fff4df"/>
+    <path d="M862 0h258v304H645z" fill="#1947de" opacity=".06"/>
+    <path d="M924 0 706 304M990 0 772 304M1056 0 838 304M1122 0 904 304"
+          fill="none" stroke="#1947de" stroke-width="1" opacity=".14"/>
+    <path fill="#1947de" fill-rule="evenodd" transform="translate(76 92) scale(.90)" d="M106 1H22Q2 1 2 20v10q0 19 20 19h54q6 0 6 6v1q0 6-6 6H2v17h84q21 0 21-20v-8q0-20-20-20H33q-6 0-6-6t6-6h73Z M132 1h26v78h-26Z M184 1h29l33 36 32-36h29v78h-26V31l-35 38h-2l-34-38v48h-26Z M320 1h37l25 24 26-24h36l-43 39 44 39h-37l-26-24-26 24h-36l43-39Z"/>
+    <text x="76" y="208" fill="#172749" font-family="system-ui, sans-serif" font-size="25"
+          font-weight="500">Low-latency exchange simulator</text>
+    <path fill="#1947de" fill-rule="evenodd" transform="translate(811 54) scale(.48)" d="M1 118 190 1 358 81 358 254 286 292 286 130 155 199 106 176 106 243 189 288 189 221 258 186 258 257 1 391 1 186 95 236 95 169 195 112 195 63 1 180Z M50 260v88l85-43Z M145 379 358 266 358 317 194 408Z M207 37v82l44 20 74-43Z"/>
+  </g>
+</svg>

@@ -6,7 +6,7 @@ repo_url = "https://github.com/sagnik1511/simx"
 repo_name = "sagnik1511/simx"
 docs_dir = "docs"
 site_dir = "site"
-extra_css = ["stylesheets/performance.css"]
+extra_css = ["stylesheets/branding.css", "stylesheets/performance.css"]
 nav = [
   { "Home" = "index.md" },
   { "Quickstart" = "quickstart.md" },
@@ -21,9 +21,13 @@ nav = [
     { "PostgreSQL history" = "postgres-history.md" },
   ] },
   { "Performance" = "performance.md" },
+  { "Brand assets" = "branding.md" },
 ]
 
 [project.theme]
+custom_dir = "overrides"
+logo = "assets/brand/cube.svg"
+favicon = "assets/brand/favicon.svg"
 features = ["navigation.sections", "navigation.footer", "content.code.copy"]
 
 [[project.theme.palette]]

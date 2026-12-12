@@ -1,4 +1,10 @@
-# SIMX
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/banner-dark.svg">
+    <img src="docs/assets/brand/banner-light.svg" alt="SIMX · Low-latency exchange simulator" width="1120">
+  </picture>
+</h1>
+
 SIMX is a C++ exchange simulator with a price-time matching engine, private
 TCP orders, and a separate sequenced public feed. It supports multiple
 partitions with distinct contracts and serves reference, account, and
@@ -8,6 +14,7 @@ historical data through FastAPI and PostgreSQL.
 - [Run configured partitions and REST](docs/partition-services.md)
 - [Set up PostgreSQL history and replay](docs/postgres-history.md)
 - [Run benchmarks and inspect results](docs/performance.md)
+- [Brand assets](docs/branding.md)
 
 ## Vision
 The long-term goal of SIMX is to create a simulated exchange where multiple RL agents can participate in the same market.
@@ -73,13 +80,16 @@ SIMX is being developed around several goals:
 
 ---
 ## Current Status
-SIMX runs one or more configured exchange partitions. Each partition has a
-TCP order gateway, a matching worker, and a separate public market-data
-distributor. The services use loopback TCP and shared memory on one host.
-A [FastAPI layer](docs/partition-services.md) exposes contract discovery,
-session LTP and traded totals, and each authenticated account's fill positions.
-The [PostgreSQL history layer](docs/postgres-history.md) serves live and
-historical REST reads from separate reference, back-office, and market databases.
+### Services in the local stack
+
+| Service | Role |
+| --- | --- |
+| [TCP order gateway](docs/order-gateway.md) | Authenticates participants, accepts orders, and returns private replies. |
+| [Matching worker](docs/matching-gateway.md) | Runs one C++ price-time order book engine per partition and exchanges commands and results with the gateway over shared memory. |
+| [Public market data distributor](docs/market-data.md) | Streams sequenced trades and quotes over TCP, with quote snapshots for recovery. |
+| [Partition launcher](docs/partition-services.md) | Starts the gateway, worker, and distributor for each configured set of contracts. |
+| [PostgreSQL history ingester](docs/postgres-history.md) | Replays native partition journals into the reference, back-office, and market-data databases. |
+| [FastAPI REST service](docs/partition-services.md#reference-api) | Serves contract routing, LTP and traded totals, and authenticated account activity from PostgreSQL. |
 
 The matching engine currently supports:
 

@@ -1,4 +1,14 @@
-# SIMX documentation
+---
+title: SIMX documentation
+---
+
+<div class="simx-hero">
+  <div class="simx-hero-text">
+    <h1><span class="md-visually-hidden">SIMX documentation</span><span class="simx-hero-wordmark" aria-hidden="true"></span></h1>
+    <p>Low-latency exchange simulator</p>
+  </div>
+  <span class="simx-hero-cube" aria-hidden="true"></span>
+</div>
 
 SIMX runs one or more C++ matching partitions with price-time priority.
 Each partition has its own private TCP order gateway and sequenced public
@@ -21,3 +31,4 @@ and historical data from PostgreSQL when history is configured.
 | [Shared-memory transport](order-shm.md) | Ring ownership, descriptor handoff, FIFO, and backpressure |
 | [Public market data](market-data.md) | TCP subscriptions, wire formats, gaps, and quote snapshot recovery |
 | [Performance](performance.md) | Benchmarks, the 100-client recovery test, and profiling commands |
+| [Brand assets](branding.md) | Light and dark banners, cube mark, and favicon |

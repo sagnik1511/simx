@@ -47,7 +47,7 @@ def build(engine, output, iterations):
         f"-I{REPO}",
     ]
     for program, source in (
-        ("benchmark", REPO / "benchmark.cpp"),
+        ("benchmark", REPO / "benchmarks" / "engine.cpp"),
         ("depth", REPO / "benchmarks" / "depth.cpp"),
     ):
         # Use the same harness source for both engines. Placing the copy outside

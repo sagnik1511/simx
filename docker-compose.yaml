@@ -1,17 +1,13 @@
-name: simx-v1
-
 services:
   linux:
     build:
       context: .
       dockerfile: Dockerfile
 
-    container_name: simx-v1-linux
-
     working_dir: /workspace
 
     volumes:
-      - /Users/tensored/exchange-trial:/workspace
+      - .:/workspace
 
     stdin_open: true
     tty: true

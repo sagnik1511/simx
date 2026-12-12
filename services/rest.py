@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .config import bin_path, load_config, load_credentials
-from .history import BACKOFFICE, MARKETDATA, REFDATA, history_schema
+from .history_db import BACKOFFICE, MARKETDATA, REFDATA, history_schema
 from .history_rest import attach_history, fetch
 from .native import NativeSnapshots
 

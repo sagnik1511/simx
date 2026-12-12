@@ -4,7 +4,6 @@ import argparse
 from collections import defaultdict
 from contextlib import ExitStack
 from datetime import date
-from hashlib import blake2b
 import logging
 import os
 from pathlib import Path
@@ -15,14 +14,11 @@ from time import time_ns
 
 import psycopg
 from psycopg import sql
-from psycopg.rows import dict_row
 
 from .config import Config, bin_path, load_config
+from .history_db import BACKOFFICE, MARKETDATA, REFDATA, connect, history_schema
 from .native import NativeSnapshots
 
-REFDATA = "simx_refdata"
-BACKOFFICE = "simx_backoffice"
-MARKETDATA = "simx_marketdata"
 SCHEMAS = {REFDATA: "refdata", BACKOFFICE: "backoffice", MARKETDATA: "marketdata"}
 HEADER = Struct("=Q")
 RECORD = Struct("=20Q")
@@ -46,24 +42,6 @@ COLUMNS = {
     "quotes": f"{KEY} feed_sequence event_ns instrument_id bid_price_ticks bid_quantity "
     "ask_price_ticks ask_quantity",
 }
-
-
-def history_schema(runtime: Path) -> str:
-    """Select one history namespace for the canonical runtime directory."""
-    digest = blake2b(os.fsencode(runtime.resolve()), digest_size=16).hexdigest()
-    return f"simx_{digest}"
-
-
-def connect(dsn: str, database: str, schema: str = "public"):
-    """Open an autocommit connection scoped to the requested history schema."""
-    return psycopg.connect(
-        dsn,
-        dbname=database,
-        autocommit=True,
-        connect_timeout=3,
-        row_factory=dict_row,
-        options=f"-csearch_path={schema}",
-    )
 
 
 def init_tables(dsn: str, schema: str = "public"):

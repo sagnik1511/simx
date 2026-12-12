@@ -7,7 +7,7 @@ from fastapi import Depends, HTTPException, Query, Response
 import psycopg
 from typing_extensions import TypedDict
 
-from .history import BACKOFFICE, MARKETDATA, REFDATA, connect
+from .history_db import BACKOFFICE, MARKETDATA, REFDATA, connect
 
 
 class PublicHistoryRow(TypedDict):

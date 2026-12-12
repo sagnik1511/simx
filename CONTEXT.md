@@ -10,12 +10,12 @@ SIMX is a C++17 simulated exchange with a low-latency, price-time priority match
 | Matching | [matchingEngine.cpp](simx/src/matchingEngine.cpp) maintains per-instrument books, matches against the best opposing price, and removes orders and empty levels. |
 | Order and book types | [ds.hpp](simx/include/ds.hpp) defines orders, responses, trades, price levels, and order locations. [instrRegistry.hpp](simx/include/instrRegistry.hpp) maps numeric instrument IDs to symbols. |
 | Local order transport | [orderChannel.hpp](simx/include/ipc/orderChannel.hpp) exposes independent SHM send and receive endpoints. [The transport guide](docs/order-shm.md) describes descriptor handoff and backpressure. |
-| Matching gateway | [matching-gateway.cpp](matching-gateway.cpp) owns resting orders, dispatches commands to the engine, and publishes correlated private results and anonymous market data to separate SHM rings. [Run the gateway](docs/matching-gateway.md). |
-| Public market distributor | [market-data-distributor.cpp](market-data-distributor.cpp) reads one partition's public SHM stream and serves sequenced TCP updates and quote snapshots. [Public feed guide](docs/market-data.md). |
+| Matching gateway | [matching-gateway.cpp](apps/matching-gateway.cpp) owns resting orders, dispatches commands to the engine, and publishes correlated private results and anonymous market data to separate SHM rings. [Run the gateway](docs/matching-gateway.md). |
+| Public market distributor | [market-data-distributor.cpp](apps/market-data-distributor.cpp) reads one partition's public SHM stream and serves sequenced TCP updates and quote snapshots. [Public feed guide](docs/market-data.md). |
 | Partition configuration and REST | [Partition guide](docs/partition-services.md) covers the launcher, C++ snapshots, contract discovery, and private session positions. |
-| PostgreSQL history | [History guide](docs/postgres-history.md) covers native journals, the separate ingester, versioned DDL, and REST reads. |
+| PostgreSQL history | [Shared connections and namespaces](services/history_db.py) serve the [ingester](services/history.py) and REST. The [history guide](docs/postgres-history.md) covers native journals, the separate ingester, versioned DDL, and REST reads. |
 | Session LTP | [ltp.cpp](simx/src/ltp.cpp) loads opening prices and publishes closing snapshots. [sims/sim4.cpp](sims/sim4.cpp) is the multi-instrument session driver with LTP persistence. |
-| Verification | [test.cpp](test.cpp) covers order lifecycle and LTP. [benchmark.cpp](benchmark.cpp) runs four standard workloads. [benchmarks/compare.py](benchmarks/compare.py) compares a Git baseline with the working tree and adds [depth workloads](benchmarks/depth.cpp). |
+| Verification | [matching_engine.cpp](tests/matching_engine.cpp) covers order lifecycle and LTP. [engine.cpp](benchmarks/engine.cpp) runs four standard workloads. [benchmarks/compare.py](benchmarks/compare.py) compares a Git baseline with the working tree and adds [depth workloads](benchmarks/depth.cpp). |
 | Documentation | [README.md](README.md) describes the project and session workflow. [docs/matchingEngine.md](docs/matchingEngine.md) is the detailed engine guide and contains historical measurements. |
 
 ## Engine contract
@@ -32,6 +32,7 @@ SIMX is a C++17 simulated exchange with a low-latency, price-time priority match
 
 | Purpose | Command |
 |---|---|
+| Build the native partition services and reference library | `make` or `make partition-services` |
 | Engine and LTP regression suite | `make run-test` |
 | Cross-process SHM order transport | `make run-shm-test` |
 | Multi-client TCP order gateway | `make run-gateway-test` |
@@ -50,4 +51,4 @@ ltp_scratch=$(mktemp -d)
 ./bin/sims/sim4 20261212 "$ltp_scratch"
 ```
 
-Without arguments, `sim4` uses the local calendar date and `data/ltp/`. Make accepts `BIN_DIR` when binaries need to go elsewhere. Use an explicit Make target because the current default target is `clean`.
+Without arguments, `sim4` uses the local calendar date and `data/ltp/`. Use `BIN_DIR` to keep alternate build configurations in separate directories. `make clean` removes the selected build directory.

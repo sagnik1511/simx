@@ -11,7 +11,7 @@ import sys
 import tempfile
 from time import perf_counter_ns
 
-from history_pipeline import ROOT, start_postgres
+from benchmark_support import ROOT, start_postgres
 
 
 def time_scans():

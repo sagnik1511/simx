@@ -2,24 +2,12 @@
 
 import argparse
 from pathlib import Path
-import select
 import socket
 import subprocess
 import tempfile
 
 
-from benchmark_support import write_credentials
-
-
-def ready(process, prefix):
-    """Wait for one expected message on a service's startup pipe."""
-    readable, _, _ = select.select([process.stdout], [], [], 10)
-    if not readable:
-        raise RuntimeError(f"{process.args[0]} startup timed out")
-    line = process.stdout.readline()
-    if not line.startswith(prefix):
-        raise RuntimeError(f"Unexpected startup from {process.args[0]}: {line!r}")
-    return line
+from benchmark_support import ready, write_credentials
 
 
 # Profilers and exchange processes must share the same startup and teardown scope.

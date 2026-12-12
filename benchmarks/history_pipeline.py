@@ -10,65 +10,28 @@ from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
-import socket
 from statistics import median
 import subprocess
 import sys
 import tempfile
 from threading import Event
-from time import monotonic, sleep, time_ns
+from time import time_ns
 
-from benchmark_support import launch_postgres, managed_process, rest_command, write_credentials
-from full_partition import ready
+from benchmark_support import (
+    ROOT,
+    available_ports,
+    managed_process,
+    percentile,
+    ready,
+    rest_command,
+    rest_ready,
+    start_postgres,
+    wait_for,
+    write_credentials,
+)
 
-ROOT = Path(__file__).resolve().parents[1]
 MODES = ("off", "journal", "postgres")
 SYMBOLS = ("ALPHA", "BETA")
-
-
-def available_ports(count):
-    """Reserve distinct loopback ports long enough to discover their numbers."""
-    with ExitStack() as sockets:
-        ports = []
-        for _ in range(count):
-            reservation = sockets.enter_context(socket.socket())
-            reservation.bind(("127.0.0.1", 0))
-            ports.append(reservation.getsockname()[1])
-        return ports
-
-
-def wait_for(check, message, timeout=20):
-    """Poll a readiness condition until it succeeds or the deadline expires."""
-    deadline = monotonic() + timeout
-    while monotonic() < deadline:
-        if check():
-            return
-        sleep(0.025)
-    raise RuntimeError(message)
-
-
-def start_postgres(work, env, cleanup, config=None):
-    """Provision disposable history databases on a private Unix socket."""
-    cluster = work / "pg"
-    subprocess.run(
-        ["initdb", "-D", cluster, "-A", "trust", "--no-locale", "--encoding=UTF8"],
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
-    launch_postgres(work)
-    cleanup.callback(
-        subprocess.run,
-        ["pg_ctl", "-D", cluster, "-m", "fast", "-w", "stop"],
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
-    for name in ("simx_refdata", "simx_backoffice", "simx_marketdata"):
-        subprocess.run(["createdb", "--host", work, name], check=True)
-    env["SIMX_HISTORY_DSN"] = f"host={work} dbname=postgres"
-    command = [sys.executable, "-m", "services.history", "--init"]
-    if config is not None:
-        command.append(str(config))
-    subprocess.run(command, cwd=ROOT, env=env, check=True)
 
 
 def probe_rest(port, path, *, warmup_count, count, period, stop):  # pylint: disable=too-many-arguments
@@ -107,28 +70,6 @@ def probe_rest(port, path, *, warmup_count, count, period, stop):  # pylint: dis
     if len(visibility) != count:
         raise RuntimeError(f"REST returned only {len(visibility)} of {count} fills at {path}")
     return visibility.values()
-
-
-def rest_ready(port, partitions):
-    """Check that REST reports the expected number of open contracts."""
-    connection = HTTPConnection("127.0.0.1", port, timeout=2)
-    try:
-        connection.request("GET", "/v1/contracts")
-        response = connection.getresponse()
-        payload = response.read()
-        return (
-            response.status == 200
-            and sum(row["session_state"] == "open" for row in json.loads(payload)) == partitions
-        )
-    except OSError:
-        return False
-    finally:
-        connection.close()
-
-
-def percentile(values, percent):
-    """Select the requested percentile using the benchmark's lower-rank convention."""
-    return sorted(values)[(len(values) - 1) * percent // 100]
 
 
 # The trial owns the ordered startup, measurement and drain of the same processes.

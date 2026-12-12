@@ -1,120 +1,115 @@
+.DEFAULT_GOAL := all
+.DELETE_ON_ERROR:
+
+ifeq ($(origin CXX),default)
 CXX := g++
+endif
+CXX ?= g++
+INCLUDES := -I. -Isimx/include
+CXXFLAGS ?= -std=c++17 -Wall -Wextra -O2 -g
+BIN_DIR ?= bin
+PYTHON ?= python3
 
-CXXFLAGS := -std=c++17 -Wall -Wextra -O2 -I. -Isimx/include -g
+OBJ_DIR := $(BIN_DIR)/.obj
+SIMULATORS := sims/sim sims/sim2 sims/sim3 sims/sim4
+ENGINE_BENCHMARKS := benchmarks/depth benchmarks/warmup benchmarks/sweep_profile
+ENGINE_OBJECTS := $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(wildcard simx/src/*.cpp))
+CHANNEL_OBJECT := $(OBJ_DIR)/simx/ipc/orderChannel.o
+GATEWAY_OBJECTS := $(OBJ_DIR)/simx/ipc/orderGateway.o $(CHANNEL_OBJECT)
 
-SRC := $(wildcard simx/src/*.cpp)
+PROGRAMS := main test benchmark shm-test gateway-test order-transport matching-gateway \
+	market-data-distributor $(SIMULATORS) $(ENGINE_BENCHMARKS) \
+	benchmarks/gateway_latency benchmarks/full_partition
+THREAD_PROGRAMS := matching-gateway gateway-test benchmarks/gateway_latency benchmarks/full_partition
+RUN_TARGETS := $(addprefix run-,main test benchmark shm-test gateway-test order-transport \
+	matching-gateway market-data-distributor $(SIMULATORS))
 
-BIN_DIR := bin
+.PHONY: all clean FORCE partition-services $(PROGRAMS) $(RUN_TARGETS) run-gateway-benchmark \
+	run-matching-gateway-test run-market-data-test run-full-partition-benchmark \
+	run-partition-services-test run-history-battle
 
+all: partition-services
 
-.PHONY: clean
-
-
-# ------------------------------------------------------------
-# Generic build
-#
-# Root source:
-#   make benchmark
-#   benchmark.cpp -> bin/benchmark
-#
-# Nested source:
-#   make sims/sim
-#   sims/sim.cpp -> bin/sims/sim
-#
-# The target path is preserved under bin/
-# ------------------------------------------------------------
-
-%: %.cpp $(SRC)
-	@mkdir -p $(BIN_DIR)/$(dir $@)
-	$(CXX) $(CXXFLAGS) $(SRC) $< -o $(BIN_DIR)/$@
-
-
-# ------------------------------------------------------------
-# Clean
-# ------------------------------------------------------------
-
-clean:
-	rm -rf $(BIN_DIR)
-
-
-# ------------------------------------------------------------
-# Generic run
-#
-# make run-test
-# make run-benchmark
-# make run-sims/sim
-# ------------------------------------------------------------
-
-RUN_TARGETS := $(patsubst %.cpp,run-%,$(wildcard *.cpp sims/*.cpp))
-
-.PHONY: $(RUN_TARGETS)
-$(RUN_TARGETS): run-%: %
-	$(BIN_DIR)/$*
-
-# Order transport is built independently of the matching engine.
-.PHONY: shm-test
-shm-test: shm-test.cpp simx/ipc/orderChannel.cpp simx/include/ipc/orderChannel.hpp
-	@mkdir -p $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $(BIN_DIR)/$@
-
-GATEWAY_SRC := simx/ipc/orderGateway.cpp simx/ipc/orderChannel.cpp
-PARTITION_CONFIG := simx/include/services/partitionConfig.hpp
-SNAPSHOT_SRC := simx/services/partitionSnapshot.cpp
-SNAPSHOT_HEADER := simx/include/services/partitionSnapshot.hpp
-HISTORY_SRC := simx/services/sessionJournal.cpp
-HISTORY_HEADER := simx/include/services/sessionJournal.hpp
-
-GATEWAY_HEADERS := simx/include/ipc/orderGateway.hpp simx/include/ipc/orderChannel.hpp
-
-.PHONY: order-transport gateway-test
-order-transport gateway-test: %: %.cpp $(GATEWAY_SRC) $(GATEWAY_HEADERS)
-	@mkdir -p $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $(BIN_DIR)/$@
-
-.PHONY: benchmarks/gateway_latency run-gateway-benchmark
-benchmarks/gateway_latency: benchmarks/gateway_latency.cpp $(GATEWAY_SRC) $(GATEWAY_HEADERS)
-	@mkdir -p $(BIN_DIR)/benchmarks
-	$(CXX) $(CXXFLAGS) -pthread $(filter %.cpp,$^) -o $(BIN_DIR)/$@
-
-run-gateway-benchmark: benchmarks/gateway_latency
-	$(BIN_DIR)/benchmarks/gateway_latency
-
-.PHONY: matching-gateway run-matching-gateway-test
-matching-gateway: matching-gateway.cpp $(SRC) $(GATEWAY_SRC) $(GATEWAY_HEADERS) $(PARTITION_CONFIG) $(SNAPSHOT_SRC) $(SNAPSHOT_HEADER) $(HISTORY_SRC) $(HISTORY_HEADER)
-	@mkdir -p $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) -pthread $(filter %.cpp,$^) -o $(BIN_DIR)/$@
-
-run-matching-gateway-test: matching-gateway order-transport
-	python3 tests/matching_gateway.py "$(BIN_DIR)"
-
-.PHONY: market-data-distributor run-market-data-test
-market-data-distributor: market-data-distributor.cpp $(GATEWAY_SRC) $(GATEWAY_HEADERS) $(PARTITION_CONFIG)
-	@mkdir -p $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $(BIN_DIR)/$@
-
-run-market-data-test: market-data-distributor matching-gateway order-transport
-	python3 -B tests/market_data.py "$(BIN_DIR)"
-
-.PHONY: benchmarks/full_partition run-full-partition-benchmark
-benchmarks/full_partition: benchmarks/full_partition.cpp $(GATEWAY_SRC) $(GATEWAY_HEADERS)
-	@mkdir -p $(BIN_DIR)/benchmarks
-	$(CXX) $(CXXFLAGS) -pthread $(filter %.cpp,$^) -o $(BIN_DIR)/$@
-
-run-full-partition-benchmark: benchmarks/full_partition matching-gateway order-transport market-data-distributor
-	python3 -B benchmarks/full_partition.py "$(BIN_DIR)" $(BENCHMARK_ARGS)
-
-.PHONY: partition-services run-partition-services-test
 partition-services: matching-gateway order-transport market-data-distributor $(BIN_DIR)/libsimx_reference.so
 
-$(BIN_DIR)/libsimx_reference.so: $(SNAPSHOT_SRC) $(SNAPSHOT_HEADER) simx/include/instrRegistry.hpp
-	@mkdir -p $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) -fPIC -shared $(SNAPSHOT_SRC) -o $@
+# Keep the public Make target names and the corresponding executable locations.
+$(PROGRAMS): %: $(BIN_DIR)/%
 
-PYTHON ?= python3
+$(BIN_DIR)/main: $(ENGINE_OBJECTS) $(OBJ_DIR)/sims/legacy.o
+$(BIN_DIR)/test: $(ENGINE_OBJECTS) $(OBJ_DIR)/tests/matching_engine.o
+$(BIN_DIR)/benchmark: $(ENGINE_OBJECTS) $(OBJ_DIR)/benchmarks/engine.o
+$(addprefix $(BIN_DIR)/,$(SIMULATORS) $(ENGINE_BENCHMARKS)): $(BIN_DIR)/%: $(ENGINE_OBJECTS) $(OBJ_DIR)/%.o
+
+$(BIN_DIR)/shm-test: $(OBJ_DIR)/tests/order_channel.o $(CHANNEL_OBJECT)
+$(BIN_DIR)/gateway-test: $(OBJ_DIR)/tests/order_gateway.thread.o $(GATEWAY_OBJECTS:.o=.thread.o)
+$(BIN_DIR)/order-transport: $(OBJ_DIR)/apps/order-transport.o $(GATEWAY_OBJECTS)
+$(BIN_DIR)/market-data-distributor: $(OBJ_DIR)/apps/market-data-distributor.o $(GATEWAY_OBJECTS)
+$(BIN_DIR)/matching-gateway: $(OBJ_DIR)/apps/matching-gateway.thread.o $(ENGINE_OBJECTS:.o=.thread.o) \
+	$(GATEWAY_OBJECTS:.o=.thread.o) $(OBJ_DIR)/simx/services/partitionSnapshot.thread.o \
+	$(OBJ_DIR)/simx/services/sessionJournal.thread.o
+$(addprefix $(BIN_DIR)/,benchmarks/gateway_latency benchmarks/full_partition): $(BIN_DIR)/%: \
+	$(OBJ_DIR)/%.thread.o $(GATEWAY_OBJECTS:.o=.thread.o)
+
+$(addprefix $(BIN_DIR)/,$(filter-out $(THREAD_PROGRAMS),$(PROGRAMS))):
+	@mkdir -p "$(@D)"
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o "$@"
+
+$(addprefix $(BIN_DIR)/,$(THREAD_PROGRAMS)):
+	@mkdir -p "$(@D)"
+	$(CXX) $(CXXFLAGS) -pthread $(LDFLAGS) $^ $(LDLIBS) -o "$@"
+
+$(BIN_DIR)/libsimx_reference.so: $(OBJ_DIR)/simx/services/partitionSnapshot.pic.o
+	@mkdir -p "$(@D)"
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -shared $^ $(LDLIBS) -o "$@"
+
+# A changed compiler or flags invalidates existing objects in the selected bin directory.
+quote = '$(subst ','"'"',$(1))'
+$(OBJ_DIR)/flags: FORCE
+	@mkdir -p "$(@D)"
+	@set -e; tmp=$$(mktemp "$(@D)/flags.XXXXXX"); \
+	trap 'rm -f "$$tmp"' EXIT; \
+	printf '%s\n' $(call quote,$(CXX)) $(call quote,$(CPPFLAGS)) $(call quote,$(CXXFLAGS)) \
+		$(call quote,$(LDFLAGS)) $(call quote,$(LDLIBS)) > "$$tmp"; \
+	if ! cmp -s "$$tmp" "$@"; then mv "$$tmp" "$@"; fi
+
+# Keep separate object variants for the threaded executables and the shared library.
+$(OBJ_DIR)/%.o: %.cpp Makefile $(OBJ_DIR)/flags
+	@mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(INCLUDES) $(CXXFLAGS) -MMD -MP -c "$<" -o "$@"
+
+$(OBJ_DIR)/%.thread.o: %.cpp Makefile $(OBJ_DIR)/flags
+	@mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(INCLUDES) $(CXXFLAGS) -pthread -MMD -MP -c "$<" -o "$@"
+
+$(OBJ_DIR)/%.pic.o: %.cpp Makefile $(OBJ_DIR)/flags
+	@mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(INCLUDES) $(CXXFLAGS) -fPIC -MMD -MP -c "$<" -o "$@"
+
+NATIVE_SOURCES := $(wildcard apps/*.cpp benchmarks/*.cpp sims/*.cpp tests/*.cpp \
+	simx/src/*.cpp simx/ipc/*.cpp simx/services/*.cpp)
+DEPS := $(patsubst %.cpp,$(OBJ_DIR)/%.d,$(NATIVE_SOURCES))
+-include $(DEPS) $(DEPS:.d=.thread.d) $(DEPS:.d=.pic.d)
+
+$(RUN_TARGETS): run-%: %
+	"$(BIN_DIR)/$*"
+
+run-gateway-benchmark: benchmarks/gateway_latency
+	"$(BIN_DIR)/benchmarks/gateway_latency"
+
+run-matching-gateway-test: matching-gateway order-transport
+	"$(PYTHON)" -B tests/matching_gateway.py "$(BIN_DIR)"
+
+run-market-data-test: market-data-distributor matching-gateway order-transport
+	"$(PYTHON)" -B tests/market_data.py "$(BIN_DIR)"
+
+run-full-partition-benchmark: benchmarks/full_partition matching-gateway order-transport market-data-distributor
+	"$(PYTHON)" -B benchmarks/full_partition.py "$(BIN_DIR)" $(BENCHMARK_ARGS)
 
 run-partition-services-test: partition-services
 	SIMX_BIN_DIR="$(abspath $(BIN_DIR))" sh tests/run_partition_services.sh "$(PYTHON)"
 
-.PHONY: run-history-battle
 run-history-battle: partition-services benchmarks/full_partition
 	"$(PYTHON)" -B benchmarks/history_battle.py "$(BIN_DIR)" $(BENCHMARK_ARGS)
+
+clean:
+	rm -rf "$(BIN_DIR)"

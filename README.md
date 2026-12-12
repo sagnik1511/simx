@@ -670,10 +670,15 @@ and the REST layer.
 |---|---|
 | `simx/include/`, `simx/src/` | Matching engine, order-book types, instrument registry, and opening and closing prices |
 | `simx/ipc/`, `simx/services/` | Shared-memory transport, TCP gateway, native snapshots, and journal writer |
-| `matching-gateway.cpp`, `order-transport.cpp`, `market-data-distributor.cpp` | Exchange process entry points |
-| `services/`, `services/sql/` | Partition launcher, PostgreSQL ingestion and schema, and FastAPI endpoints |
+| `apps/` | Matching gateway, TCP order gateway, and public distributor entry points |
+| `services/`, `services/sql/` | Partition launcher, PostgreSQL connections and ingestion, SQL schemas, and FastAPI endpoints |
 | `sims/`, `tests/`, `benchmarks/` | Simulators, integration tests, and benchmark drivers |
 | `docs/` | Zensical guides, diagrams, and performance measurements |
+
+From the repository root, `make` builds the native services and reference
+library into `bin/`. Subsequent builds reuse objects whose sources,
+headers, and build flags are unchanged. Use `make BIN_DIR=bin/debug` to
+build independently in another output directory.
 
 Run the PostgreSQL recovery benchmark with Python REST dependencies installed
 and `initdb`, `pg_ctl`, and `createdb` on `PATH`. It uses a disposable

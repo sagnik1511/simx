@@ -22,20 +22,18 @@ from time import monotonic, sleep, time_ns
 import psycopg
 
 from benchmark_support import (
-    launch_postgres,
-    managed_process,
-    rest_command,
-    token,
-    write_credentials,
-)
-from history_pipeline import (
     ROOT,
     available_ports,
+    launch_postgres,
+    managed_process,
     percentile,
     ready,
+    rest_command,
     rest_ready,
     start_postgres,
+    token,
     wait_for,
+    write_credentials,
 )
 
 DAY = date(2026, 12, 12)
@@ -183,7 +181,7 @@ def configure(work, bin_dir):
     # Use the same namespace resolver as the ingester and REST. The benchmark
     # is also runnable directly as a script, with benchmarks/ as sys.path[0].
     sys.path.insert(0, str(ROOT))
-    from services.history import history_schema  # pylint: disable=import-outside-toplevel
+    from services.history_db import history_schema  # pylint: disable=import-outside-toplevel
 
     env = {
         **os.environ,

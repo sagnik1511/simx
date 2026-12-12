@@ -70,10 +70,13 @@ SIMX is being developed around several goals:
 
 ---
 ## Current Status
-SIMX runs a single-partition exchange with a TCP order gateway, a matching
-worker, and a separate public market-data distributor. The services currently
-use loopback TCP and shared memory on one host. See the
-[single-partition architecture](docs/architecture.md).
+SIMX runs one or more configured exchange partitions. Each partition has a
+TCP order gateway, a matching worker, and a separate public market-data
+distributor. The services use loopback TCP and shared memory on one host.
+A [FastAPI layer](docs/partition-services.md) exposes contract discovery,
+session LTP and traded totals, and each authenticated account's fill positions.
+The [PostgreSQL history layer](docs/postgres-history.md) serves live and
+historical REST reads from separate reference, back-office, and market databases.
 
 The matching engine currently supports:
 
@@ -589,8 +592,9 @@ The goal is to capture the market mechanics that materially affect agent behavio
 
 ### Exchange
 
-The completed transport and feed items below cover one matching partition.
-The [quickstart](docs/quickstart.md) runs the full path locally.
+The [quickstart](docs/quickstart.md) runs the single-partition path locally.
+The [partition guide](docs/partition-services.md) covers configured workers
+and the REST layer.
 
 - [x] Live exchange event types for order commands, private results, trades, and quotes
 - [x] Order validation for wire format, instrument, order fields, and cancel/replace ownership
@@ -600,14 +604,18 @@ The [quickstart](docs/quickstart.md) runs the full path locally.
 - [x] Sequenced public TCP trade and quote feed with quote snapshot recovery
 - [x] End-to-end single-partition tests and [loopback benchmarks](docs/performance.md#full-single-partition-loopback-benchmark)
 - [ ] Paced multi-instrument benchmark through the TCP services
-- [ ] Instrument routing to multiple matching workers with partition-local feed sequences
+- [x] Configured instrument assignment to independent matching workers, with client routing via REST discovery and partition-local feed sequences
+- [x] Contract reference REST API for LTP, traded quantity, and daily traded value
+- [x] Authenticated REST account view for session fill positions
+- [ ] Benchmark multiple matching partitions under concurrent traffic
 - [ ] Remote vendor connectivity for orders and market data
-- [ ] Account state
-- [ ] Position management
+- [ ] Persistent account state and cash balances
+- [ ] Opening positions and position carry across sessions
 - [ ] Fees
 - [ ] Risk checks
 - [ ] Market participant abstraction for simulation and agents
-- [ ] Durable event log and replay, including missed trades
+- [x] Partition event journals and PostgreSQL history for orders, fills, and quotes
+- [ ] Recover matching state from a durable event log after a crash
 
 ### Market Simulation
 
@@ -692,9 +700,9 @@ Trade
 ↓
 Market State
 ```
-The near-term focus is measuring paced multi-instrument traffic through the
-single partition, then routing instruments across matching workers. The
-participant and agent interface follows the exchange work.
+The near-term focus is measuring paced multi-instrument traffic through
+one and several configured partitions. The participant and agent interface
+follows the exchange work.
 
 The eventual target is:
 

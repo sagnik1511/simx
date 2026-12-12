@@ -58,6 +58,12 @@ shm-test: shm-test.cpp simx/ipc/orderChannel.cpp simx/include/ipc/orderChannel.h
 	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $(BIN_DIR)/$@
 
 GATEWAY_SRC := simx/ipc/orderGateway.cpp simx/ipc/orderChannel.cpp
+PARTITION_CONFIG := simx/include/services/partitionConfig.hpp
+SNAPSHOT_SRC := simx/services/partitionSnapshot.cpp
+SNAPSHOT_HEADER := simx/include/services/partitionSnapshot.hpp
+HISTORY_SRC := simx/services/sessionJournal.cpp
+HISTORY_HEADER := simx/include/services/sessionJournal.hpp
+
 GATEWAY_HEADERS := simx/include/ipc/orderGateway.hpp simx/include/ipc/orderChannel.hpp
 
 .PHONY: order-transport gateway-test
@@ -74,15 +80,15 @@ run-gateway-benchmark: benchmarks/gateway_latency
 	$(BIN_DIR)/benchmarks/gateway_latency
 
 .PHONY: matching-gateway run-matching-gateway-test
-matching-gateway: matching-gateway.cpp $(SRC) $(GATEWAY_SRC) $(GATEWAY_HEADERS)
+matching-gateway: matching-gateway.cpp $(SRC) $(GATEWAY_SRC) $(GATEWAY_HEADERS) $(PARTITION_CONFIG) $(SNAPSHOT_SRC) $(SNAPSHOT_HEADER) $(HISTORY_SRC) $(HISTORY_HEADER)
 	@mkdir -p $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $(BIN_DIR)/$@
+	$(CXX) $(CXXFLAGS) -pthread $(filter %.cpp,$^) -o $(BIN_DIR)/$@
 
 run-matching-gateway-test: matching-gateway order-transport
 	python3 tests/matching_gateway.py "$(BIN_DIR)"
 
 .PHONY: market-data-distributor run-market-data-test
-market-data-distributor: market-data-distributor.cpp $(GATEWAY_SRC) $(GATEWAY_HEADERS)
+market-data-distributor: market-data-distributor.cpp $(GATEWAY_SRC) $(GATEWAY_HEADERS) $(PARTITION_CONFIG)
 	@mkdir -p $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $(BIN_DIR)/$@
 
@@ -96,3 +102,15 @@ benchmarks/full_partition: benchmarks/full_partition.cpp $(GATEWAY_SRC) $(GATEWA
 
 run-full-partition-benchmark: benchmarks/full_partition matching-gateway order-transport market-data-distributor
 	python3 -B benchmarks/full_partition.py "$(BIN_DIR)" $(BENCHMARK_ARGS)
+
+.PHONY: partition-services run-partition-services-test
+partition-services: matching-gateway order-transport market-data-distributor $(BIN_DIR)/libsimx_reference.so
+
+$(BIN_DIR)/libsimx_reference.so: $(SNAPSHOT_SRC) $(SNAPSHOT_HEADER) simx/include/instrRegistry.hpp
+	@mkdir -p $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) -fPIC -shared $(SNAPSHOT_SRC) -o $@
+
+PYTHON ?= python3
+
+run-partition-services-test: partition-services
+	SIMX_BIN_DIR="$(abspath $(BIN_DIR))" sh tests/run_partition_services.sh "$(PYTHON)"

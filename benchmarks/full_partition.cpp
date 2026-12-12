@@ -8,6 +8,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstring>
+#include <fstream>
 #include <future>
 #include <iomanip>
 #include <iostream>
@@ -37,11 +38,11 @@ void require(bool condition, const char *message) {
   }
 }
 
-std::size_t number(std::string_view arg, std::size_t maximum) {
+std::size_t number(std::string_view arg, std::size_t maximum, std::size_t minimum = 1) {
   std::size_t value = 0;
   const auto parsed = std::from_chars(arg.data(), arg.data() + arg.size(), value);
   require(parsed.ec == std::errc{} && parsed.ptr == arg.data() + arg.size() &&
-          value != 0 && value <= maximum, "Invalid port or benchmark workload size");
+          value >= minimum && value <= maximum, "Invalid port or benchmark workload size");
   return value;
 }
 
@@ -59,11 +60,12 @@ public:
     std::uint64_t receiveEpoch;
   };
 
-  explicit Feed(std::uint16_t port) : fd_(connectFeed(port)) {
+  Feed(std::uint16_t port, std::uint16_t instrument, std::size_t snapshotQuotes)
+      : fd_(connectFeed(port)), instrument_(instrument) {
     try {
       const auto begin = next();
       require(begin.type == 3, "Expected a public snapshot");
-      for (std::size_t i = 0; i < INSTRUMENT_REGISTRY_SIZE; ++i) {
+      for (std::size_t i = 0; i < snapshotQuotes; ++i) {
         const auto quote = next();
         require(quote.type == 4 && quote.sequence == begin.sequence, "Invalid snapshot quote");
       }
@@ -153,7 +155,7 @@ private:
     event.receiveSteady = receiveSteady_;
     event.receiveEpoch = receiveEpoch_;
     if (size >= 35) {
-      require(type == 4 || read<2>(frame, 17) == 0, "Unexpected instrument in the live feed");
+      require(type == 4 || read<2>(frame, 17) == instrument_, "Unexpected instrument in the live feed");
       event.epoch = read<8>(frame, 9);
       event.price = read<8>(frame, 19);
       event.quantity = read<8>(frame, 27);
@@ -166,6 +168,7 @@ private:
   }
 
   int fd_;
+  std::uint16_t instrument_;
   std::array<std::uint8_t, 16 * 1024> bytes_{};
   std::size_t start_ = 0;
   std::size_t end_ = 0;
@@ -225,23 +228,27 @@ void printStats(const char *name, Runs &runs) {
 } // namespace
 
 int main(int argc, char **argv) try {
-  require(argc == 6,
-          "Usage: full_partition ORDER_PORT PUBLIC_PORT SENDERS ORDERS_PER_SENDER SUBSCRIBERS");
+  require(argc == 6 || argc == 8,
+          "Usage: full_partition ORDER_PORT PUBLIC_PORT SENDERS ORDERS_PER_SENDER SUBSCRIBERS "
+          "[INSTRUMENT REPLY_SAMPLES_FILE]");
   const auto orderPort = static_cast<std::uint16_t>(number(argv[1], 65535));
   const auto publicPort = static_cast<std::uint16_t>(number(argv[2], 65535));
   const auto senders = number(argv[3], 64);
   const auto perSender = number(argv[4], 250000);
   const auto count = senders * perSender;
   const auto subscriberCount = number(argv[5], 8);
+  const auto instrument = static_cast<std::uint16_t>(
+      argc == 8 ? number(argv[6], INSTRUMENT_REGISTRY_SIZE - 1, 0) : 0);
+  const auto snapshotQuotes = argc == 8 ? 1 : INSTRUMENT_REGISTRY_SIZE;
   const std::uint64_t initialQuantity = (static_cast<std::uint64_t>(count) * (count + 1)) / 2
                                         + senders + 1;
   std::vector<std::unique_ptr<Feed>> feeds;
   feeds.reserve(subscriberCount);
   for (std::size_t subscriber = 0; subscriber < subscriberCount; ++subscriber) {
-    feeds.push_back(std::make_unique<Feed>(publicPort));
+    feeds.push_back(std::make_unique<Feed>(publicPort, instrument, snapshotQuotes));
   }
   auto maker = OrderClient::login(orderPort, credentials(1));
-  maker.submit(ClientNewLimitOrder{1, 0, OrderSide::Sell, 100, initialQuantity});
+  maker.submit(ClientNewLimitOrder{1, instrument, OrderSide::Sell, 100, initialQuantity});
   require(maker.receive().status == ResponseStatus::Accepted, "Resting liquidity was rejected");
   for (auto &feed : feeds) {
     require(feed->live(2).askQuantity == initialQuantity, "Initial quote differs");
@@ -251,7 +258,7 @@ int main(int argc, char **argv) try {
   clients.reserve(senders);
   for (std::size_t i = 0; i < senders; ++i) {
     auto &client = clients.emplace_back(OrderClient::login(orderPort, credentials(i + 2)));
-    client.submit(ClientNewMarketOrder{0, 0, OrderSide::Buy, 1});
+    client.submit(ClientNewMarketOrder{0, instrument, OrderSide::Buy, 1});
     require(client.receive().filledQuantity == 1, "Warmup market order was not filled");
     for (auto &feed : feeds) {
       require(feed->live(1).quantity == 1, "Warmup trade differs");
@@ -283,7 +290,7 @@ int main(int argc, char **argv) try {
       for (std::size_t n = 0; n < perSender; ++n) {
         const auto index = client * perSender + n;
         const auto quantity = index + 1;
-        const ClientNewMarketOrder order{quantity, 0, OrderSide::Buy, quantity};
+        const ClientNewMarketOrder order{quantity, instrument, OrderSide::Buy, quantity};
         const auto start = steadyNs();
         sent[index].store(start, std::memory_order_release);
         session.submit(order);
@@ -304,7 +311,8 @@ int main(int argc, char **argv) try {
   for (auto &reader : readers) {
     reader.wait();
   }
-  const auto elapsedNs = steadyNs() - workloadStart;
+  const auto workloadEnd = steadyNs();
+  const auto elapsedNs = workloadEnd - workloadStart;
   auto publicTimings = readers.front().get();
   for (std::size_t i = 1; i < readers.size(); ++i) {
     const auto samples = readers[i].get();
@@ -314,6 +322,15 @@ int main(int argc, char **argv) try {
     merge(publicTimings.quoteToReader, samples.quoteToReader);
   }
 
+  if (argc == 8) {
+    std::ofstream samples(argv[7], std::ios::binary);
+    const std::array<std::uint64_t, 2> interval{workloadStart, workloadEnd};
+    samples.write(reinterpret_cast<const char *>(interval.data()), sizeof(interval));
+    samples.write(reinterpret_cast<const char *>(orderToReply.data()),
+                  orderToReply.size() * sizeof(orderToReply.front()));
+    samples.close();
+    require(static_cast<bool>(samples), "Could not write benchmark reply samples");
+  }
   printStats("order_to_reply", orderToReply);
   printStats("order_to_public_trade", publicTimings.clientToTrade);
   printStats("order_to_public_quote", publicTimings.clientToQuote);

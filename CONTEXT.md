@@ -12,6 +12,8 @@ SIMX is a C++17 simulated exchange with a low-latency, price-time priority match
 | Local order transport | [orderChannel.hpp](simx/include/ipc/orderChannel.hpp) exposes independent SHM send and receive endpoints. [The transport guide](docs/order-shm.md) describes descriptor handoff and backpressure. |
 | Matching gateway | [matching-gateway.cpp](matching-gateway.cpp) owns resting orders, dispatches commands to the engine, and publishes correlated private results and anonymous market data to separate SHM rings. [Run the gateway](docs/matching-gateway.md). |
 | Public market distributor | [market-data-distributor.cpp](market-data-distributor.cpp) reads one partition's public SHM stream and serves sequenced TCP updates and quote snapshots. [Public feed guide](docs/market-data.md). |
+| Partition configuration and REST | [Partition guide](docs/partition-services.md) covers the launcher, C++ snapshots, contract discovery, and private session positions. |
+| PostgreSQL history | [History guide](docs/postgres-history.md) covers native journals, the separate ingester, versioned DDL, and REST reads. |
 | Session LTP | [ltp.cpp](simx/src/ltp.cpp) loads opening prices and publishes closing snapshots. [sims/sim4.cpp](sims/sim4.cpp) is the multi-instrument session driver with LTP persistence. |
 | Verification | [test.cpp](test.cpp) covers order lifecycle and LTP. [benchmark.cpp](benchmark.cpp) runs four standard workloads. [benchmarks/compare.py](benchmarks/compare.py) compares a Git baseline with the working tree and adds [depth workloads](benchmarks/depth.cpp). |
 | Documentation | [README.md](README.md) describes the project and session workflow. [docs/matchingEngine.md](docs/matchingEngine.md) is the detailed engine guide and contains historical measurements. |
@@ -35,6 +37,7 @@ SIMX is a C++17 simulated exchange with a low-latency, price-time priority match
 | Multi-client TCP order gateway | `make run-gateway-test` |
 | End-to-end matching, private TCP replies, market data, and closing LTP | `make run-matching-gateway-test` |
 | Public TCP fan-out, snapshots, and gap recovery | `make run-market-data-test` |
+| Configured partitions and REST integration | `make run-partition-services-test PYTHON=data/rest-venv/bin/python` after installing REST dependencies |
 | Standard single-version benchmark | `make run-benchmark` |
 | Compare with the committed baseline | `python3 benchmarks/compare.py 34e73f6` |
 | Quick benchmark harness check | `python3 benchmarks/compare.py 34e73f6 --trials 1 --iterations 10000` |

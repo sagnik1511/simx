@@ -732,18 +732,21 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
     const bool accepting = connectionAvailable && now >= acceptAfter;
     events.push_back({accepting ? listener : -1, POLLIN, 0});
     events.push_back({responseControl, POLLIN, 0});
-    bool bufferedFrame = false;
+    bool clientWorkPending = false;
     for (const auto &client : clients) {
       const short interest = client.loginReply != 0 ? POLLOUT
                            : client.hasReplies() ? POLLIN | POLLOUT : POLLIN;
       events.push_back({client.closed ? -1 : client.socket.get(), interest, 0});
-      bufferedFrame |= client.closed || (client.loginReply == 0 && client.available() >= frameSize);
+      clientWorkPending |= client.closed || (client.loginReply == 0 && client.available() >= frameSize);
     }
     const auto nextWake = connectionAvailable && !accepting
                               ? std::min(acceptAfter, clientDeadline)
                               : clientDeadline;
-    waitForEvents(events.data(), static_cast<nfds_t>(events.size()),
-                  (bufferedFrame || outstanding != 0) ? 0 : waitTimeout(nextWake, now));
+    const int readyCount = waitForEvents(events.data(), static_cast<nfds_t>(events.size()),
+                                        (clientWorkPending || outstanding != 0) ? 0 : waitTimeout(nextWake, now));
+    if (readyCount == 0 && !clientWorkPending) {
+      continue;
+    }
     if ((events[0].revents | events[2].revents) & socketEvents) {
       return;
     }

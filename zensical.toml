@@ -6,6 +6,7 @@ repo_url = "https://github.com/sagnik1511/simx"
 repo_name = "sagnik1511/simx"
 docs_dir = "docs"
 site_dir = "site"
+extra_css = ["stylesheets/performance.css"]
 nav = [
   { "Home" = "index.md" },
   { "Quickstart" = "quickstart.md" },
@@ -16,6 +17,8 @@ nav = [
     { "TCP order gateway" = "order-gateway.md" },
     { "Shared-memory transport" = "order-shm.md" },
     { "Public market data" = "market-data.md" },
+    { "Partitions and REST" = "partition-services.md" },
+    { "PostgreSQL history" = "postgres-history.md" },
   ] },
   { "Performance" = "performance.md" },
 ]

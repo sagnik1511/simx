@@ -1,0 +1,100 @@
+# PostgreSQL history
+
+The configured C++ matching workers write typed order, market and lifecycle
+records to a journal per partition and trading date. A separate ingester
+batches these records into PostgreSQL. Live and historical REST responses
+query PostgreSQL. The TCP order gateway and public feed distributor keep
+their existing interfaces.
+
+## Databases and tables
+
+| Database | Tables | Contents |
+|---|---|---|
+| `simx_refdata` | `partitions`, `contracts`, `sessions`, `journal_checkpoints` | Routing and ports, contract symbols and opening prices, trading session lifecycle, and ingestion progress |
+| `simx_backoffice` | `participants`, `order_events`, `executions`, `positions` | Participant IDs, accepted and rejected commands processed by matching, both private sides of each fill, and cumulative session quantities |
+| `simx_marketdata` | `trades`, `quotes`, `contract_totals` | Public executions, top-of-book changes, and live LTP, volume, and traded value per contract |
+
+The repository stores the DDL in `services/sql/refdata.sql`,
+`services/sql/backoffice.sql`, and `services/sql/marketdata.sql`. Prices,
+quantities, IDs, and timestamps have explicit columns. PostgreSQL
+`numeric` preserves unsigned 64-bit values and exact aggregated tick
+notional. Public market tables contain no participant or order IDs.
+
+## Run the history process
+
+With PostgreSQL available, provision the three databases once using an
+authorized setup role. The example assumes a local PostgreSQL role and
+server that accept the default `createdb` connection.
+
+```sh
+createdb simx_refdata
+createdb simx_backoffice
+createdb simx_marketdata
+```
+
+Set `SIMX_HISTORY_DSN` for the same PostgreSQL server in the ingester and
+REST shells. The application switches database names for each domain.
+The ingester role needs the PostgreSQL `TEMP` privilege on
+`simx_backoffice` and `simx_marketdata` for its connection-local staging tables.
+
+```sh
+export SIMX_HISTORY_DSN='host=127.0.0.1 port=5432 dbname=postgres'
+data/rest-venv/bin/python -m pip install -r requirements-rest.txt
+data/rest-venv/bin/python -m services.history --init
+data/rest-venv/bin/python -m services.history data/partitions.json
+```
+
+Then start the [partition launcher and REST service](partition-services.md)
+with the same partition configuration. The ingester also accepts `--once`
+to process available rows and exit. PostgreSQL can be restarted while the
+workers keep appending journal records. The ingester resumes from its last
+committed ordinal for each partition and day.
+
+## Historical REST queries
+
+Use `trading_date=YYYY-MM-DD` on the following routes.
+
+| Request | Rows returned |
+|---|---|
+| `GET /v1/history/sessions` | Session lifecycle by partition |
+| `GET /v1/history/contracts` | Archived contract assignments and opening LTP |
+| `GET /v1/history/contracts/{symbol}` | Opening and latest LTP, traded quantity, and TTV |
+| `GET /v1/history/trades?symbol=ALPHA` | Anonymous trades, ordered by journal ordinal |
+| `GET /v1/history/quotes?symbol=ALPHA` | Top-of-book changes |
+| `GET /v1/history/accounts/me/orders` | The authenticated participant's order events |
+| `GET /v1/history/accounts/me/executions` | The authenticated participant's private fill sides |
+| `GET /v1/history/accounts/me/positions` | The authenticated participant's positions from the day's fills |
+
+Market queries accept `after_seq` and `limit`. Order and execution queries
+accept `offset` and `limit`. Use the bearer token accepted by
+`/v1/accounts/me` for all private queries.
+
+## Ingestion behavior
+
+The history stream reads the native journal instead of consuming from the
+public feed's single-reader SHM ring. A public quote recovery or feed loss
+therefore does not discard history. The journal writer runs on a separate
+thread. If its bounded queue fills, matching waits for space. Orders are
+acknowledged before PostgreSQL commits, and an abrupt worker failure can
+lose entries that have not reached the journal.
+
+The ingester commits each database independently and advances the reference
+checkpoint after the two downstream writes succeed. The ingester uses
+`COPY` batches for orders, executions, trades, and quotes. Set-based SQL
+applies these rows and updates totals from newly inserted records. Keys based on trading
+date, partition ID, and journal ordinal make retries idempotent. Positions
+and traded totals are updated in the same database transactions as their
+new execution and trade rows. REST data can trail matching while batches are
+in flight, and reads across the three databases can observe different
+commit points.
+
+History begins when a worker starts with this journal enabled. Old LTP files
+carry opening prices forward and do not contain historical trade or quote
+rows. A session with no clean-close record has no recorded close time.
+
+The integration test uses an isolated PostgreSQL cluster. Put
+`initdb`, `pg_ctl` and `createdb` on `PATH` before running it.
+
+```sh
+make run-partition-services-test PYTHON=data/rest-venv/bin/python
+```

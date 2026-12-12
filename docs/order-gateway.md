@@ -43,7 +43,9 @@ as owner. Give each participant a distinct token.
 
 The gateway buffers partial frames per connection and processes at most eight
 frames per connection on each pass. It rotates the starting connection across
-passes. The gateway timestamps each complete order frame using its local
+passes with ready sockets or buffered client work. An empty poll returns to
+the gateway loop, which rechecks timeouts and reads private SHM results.
+The gateway timestamps each complete order frame using its local
 monotonic clock and decodes it directly from the connection buffer. Valid orders
 receive the next ingress sequence. FIFO by ingress sequence defines delivery
 order.

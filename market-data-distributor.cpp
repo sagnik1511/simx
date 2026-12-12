@@ -1,4 +1,5 @@
 #include "simx/include/ipc/orderGateway.hpp"
+#include "simx/include/services/partitionConfig.hpp"
 
 #include <algorithm>
 #include <array>
@@ -90,9 +91,10 @@ void appendMarker(Bytes &bytes, FeedType type, std::uint64_t sequence) {
   append<8>(bytes, sequence);
 }
 
-void appendSnapshot(Bytes &bytes, const QuoteSnapshot &snapshot) {
+void appendSnapshot(Bytes &bytes, const QuoteSnapshot &snapshot,
+                    const std::vector<std::uint16_t> &instruments) {
   appendMarker(bytes, FeedType::SnapshotBegin, snapshot.sequence);
-  for (std::uint16_t instrument = 0; instrument < snapshot.quotes.size(); ++instrument) {
+  for (const auto instrument : instruments) {
     appendEvent(bytes, FeedType::SnapshotQuote, snapshot.quotes[instrument], snapshot.sequence,
                 instrument);
   }
@@ -212,7 +214,8 @@ bool drainNotifications(int control) {
   return count == 0;
 }
 
-void distribute(int control, int listener, MarketDataChannel &market) {
+void distribute(int control, int listener, MarketDataChannel &market,
+                const std::vector<std::uint16_t> &instruments) {
   std::vector<Subscriber> subscribers;
   subscribers.reserve(subscriberLimit);
   std::vector<pollfd> events;
@@ -289,7 +292,7 @@ void distribute(int control, int listener, MarketDataChannel &market) {
         snapshotBytes.clear();
         appendMarker(snapshotBytes, FeedType::Gap, view.sequence + 1);
         append<8>(snapshotBytes, snapshot.sequence);
-        appendSnapshot(snapshotBytes, snapshot);
+        appendSnapshot(snapshotBytes, snapshot, instruments);
         broadcast(subscribers, snapshotBytes);
         view = snapshot;
         recoverThrough = 0;
@@ -355,7 +358,7 @@ void distribute(int control, int listener, MarketDataChannel &market) {
       // The joining snapshot already contains any live records in this batch.
       flushLive();
       snapshotBytes.clear();
-      appendSnapshot(snapshotBytes, view);
+      appendSnapshot(snapshotBytes, view, instruments);
       acceptSubscribers(listener, subscribers, snapshotBytes);
     }
     if (!canWait && (empty || recoverThrough != 0) && batch.empty()) {
@@ -367,8 +370,8 @@ void distribute(int control, int listener, MarketDataChannel &market) {
 } // namespace
 
 int main(int argc, char **argv) try {
-  if (argc != 3) {
-    std::cerr << "Usage: " << argv[0] << " PUBLIC_SOCKET TCP_PORT\n";
+  if (argc != 3 && argc != 4) {
+    std::cerr << "Usage: " << argv[0] << " PUBLIC_SOCKET TCP_PORT [INSTRUMENT_IDS]\n";
     return 1;
   }
   const std::string_view portText(argv[2]);
@@ -378,6 +381,14 @@ int main(int argc, char **argv) try {
     throw std::invalid_argument("Expected a market data TCP port in the range 0..65535");
   }
 
+  std::vector<std::uint16_t> instruments;
+  if (argc == 4) {
+    instruments = simx::parseIds<std::uint16_t>(argv[3], 0, INSTRUMENT_REGISTRY_SIZE - 1);
+  } else {
+    for (std::uint16_t i = 0; i < INSTRUMENT_REGISTRY_SIZE; ++i) {
+      instruments.push_back(i);
+    }
+  }
   Socket listener(openOrderListener(port));
   if (!enableNonblocking(listener.get())) {
     socketError("Set nonblocking market data listener");
@@ -390,7 +401,7 @@ int main(int argc, char **argv) try {
   auto control = connectMarket(argv[1]);
   auto market = receiveMarketDataChannel(control.get());
   std::cout << "Market data listening on 127.0.0.1:" << ntohs(address.sin_port) << std::endl;
-  distribute(control.get(), listener.get(), market);
+  distribute(control.get(), listener.get(), market, instruments);
 } catch (const std::exception &error) {
   std::cerr << error.what() << '\n';
   return 1;

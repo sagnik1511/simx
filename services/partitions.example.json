@@ -1,0 +1,9 @@
+{
+  "trading_date": "20261212",
+  "runtime_dir": "../data/partitions",
+  "credentials_file": "../data/credentials",
+  "partitions": [
+    {"partition_id": 0, "order_port": 9000, "feed_port": 9001, "symbols": ["ALPHA", "BETA"]},
+    {"partition_id": 1, "order_port": 9010, "feed_port": 9011, "symbols": ["GAMMA", "DELTA"]}
+  ]
+}

@@ -724,46 +724,39 @@ generateQuantity(const InstrumentConfig &config, double activityMultiplier,
 // Trade processing
 // ============================================================
 
-static void processTrades(std::vector<Trade *> &trades, MarketStats &stats,
+static void processTrades(const std::vector<Trade> &trades, MarketStats &stats,
                           RestingOrderTracker &tracker,
                           Instrument instrumentId) {
 
-  for (Trade *trade : trades) {
-    if (trade == nullptr)
-      continue;
-
+  for (const Trade &trade : trades) {
     stats.trades++;
-    stats.tradedQuantity += trade->quantity;
+    stats.tradedQuantity += trade.quantity;
     stats.tradesByInstrument[instrumentId]++;
 
     // A trade can completely consume a resting order.
     // The matching engine has already removed it from the book and
     // decremented remQuantity. The simulator tracker owns the lifetime
     // of the Order* it originally created.
-    const TrackedOrder *buy = tracker.get(trade->buyOrderId);
+    const TrackedOrder *buy = tracker.get(trade.buyOrderId);
     if (buy != nullptr && buy->order != nullptr &&
         buy->order->remQuantity == 0) {
-      Order *order = tracker.remove(trade->buyOrderId);
+      Order *order = tracker.remove(trade.buyOrderId);
       if (order != nullptr) {
         delete order;
         stats.filledOrders++;
       }
     }
 
-    const TrackedOrder *sell = tracker.get(trade->sellOrderId);
+    const TrackedOrder *sell = tracker.get(trade.sellOrderId);
     if (sell != nullptr && sell->order != nullptr &&
         sell->order->remQuantity == 0) {
-      Order *order = tracker.remove(trade->sellOrderId);
+      Order *order = tracker.remove(trade.sellOrderId);
       if (order != nullptr) {
         delete order;
         stats.filledOrders++;
       }
     }
-
-    delete trade;
   }
-
-  trades.clear();
 }
 
 // ============================================================
@@ -822,6 +815,8 @@ int main(int argc, char **argv) try {
   const std::filesystem::path ltpDirectory = argc == 3 ? argv[2] : "data/ltp";
   std::filesystem::create_directories(ltpDirectory);
   MatchingEngine engine(ltpDirectory);
+  std::vector<Trade> trades;
+  trades.reserve(64);
 
   std::vector<Instrument> activeInstruments;
   activeInstruments.reserve(INSTRUMENTS.size());
@@ -1124,9 +1119,9 @@ int main(int argc, char **argv) try {
 
         auto start = std::chrono::steady_clock::now();
 
-        auto [response, trades] = engine.modify(
+        const auto response = engine.modify(
             instrumentId, selectedId,
-            static_cast<uint64_t>(std::llround(newPrice)), newQuantity);
+            static_cast<uint64_t>(std::llround(newPrice)), newQuantity, trades);
 
         auto end = std::chrono::steady_clock::now();
 
@@ -1166,7 +1161,7 @@ int main(int argc, char **argv) try {
 
       auto start = std::chrono::steady_clock::now();
 
-      auto [response, trades] = engine.execute(instrumentId, order);
+      const auto response = engine.execute(instrumentId, order, trades);
 
       auto end = std::chrono::steady_clock::now();
 
@@ -1239,7 +1234,7 @@ int main(int argc, char **argv) try {
 
     auto start = std::chrono::steady_clock::now();
 
-    auto [response, trades] = engine.execute(instrumentId, order);
+    const auto response = engine.execute(instrumentId, order, trades);
 
     auto end = std::chrono::steady_clock::now();
 

@@ -1,4 +1,4 @@
-#include "simx/simx.hpp"
+#include "benchmarks/trade_results.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -26,12 +26,6 @@ struct BenchmarkResult {
 // ------------------------------------------------------------
 // Helpers
 // ------------------------------------------------------------
-
-static void cleanupTrades(std::vector<Trade *> &trades) {
-  for (Trade *trade : trades) {
-    delete trade;
-  }
-}
 
 static uint64_t percentile(const std::vector<uint64_t> &latencies, double p) {
 
@@ -116,6 +110,7 @@ static BenchmarkResult benchmarkLimitMatching(uint64_t numOrders,
                                               InstrumentId instrumentId) {
 
   MatchingEngine engine;
+  BenchmarkTradeResults<MatchingEngine> trades(1);
 
   std::vector<uint64_t> latencies;
   latencies.reserve(numOrders);
@@ -131,7 +126,8 @@ static BenchmarkResult benchmarkLimitMatching(uint64_t numOrders,
 
     Order *buy = new Order(2 * i, Side::BUY, OrderType::LIMIT, 100, 1, 2 * i);
 
-    engine.execute(instrumentId, buy);
+    trades.execute(engine, instrumentId, buy);
+    trades.release();
 
     // --------------------------------------------------------
     // Incoming SELL
@@ -143,7 +139,7 @@ static BenchmarkResult benchmarkLimitMatching(uint64_t numOrders,
 
     auto start = std::chrono::steady_clock::now();
 
-    auto [response, trades] = engine.execute(instrumentId, sell);
+    trades.execute(engine, instrumentId, sell);
 
     auto end = std::chrono::steady_clock::now();
 
@@ -153,7 +149,7 @@ static BenchmarkResult benchmarkLimitMatching(uint64_t numOrders,
 
     latencies.push_back(latency);
 
-    cleanupTrades(trades);
+    trades.release();
 
     delete buy;
     delete sell;
@@ -176,6 +172,7 @@ static BenchmarkResult benchmarkCancel(uint64_t numOrders,
                                        InstrumentId instrumentId) {
 
   MatchingEngine engine;
+  BenchmarkTradeResults<MatchingEngine> trades(1);
 
   std::vector<uint64_t> latencies;
   latencies.reserve(numOrders);
@@ -191,7 +188,8 @@ static BenchmarkResult benchmarkCancel(uint64_t numOrders,
 
     Order *order = new Order(i, Side::BUY, OrderType::LIMIT, 100, 1, i);
 
-    engine.execute(instrumentId, order);
+    trades.execute(engine, instrumentId, order);
+    trades.release();
 
     // --------------------------------------------------------
     // Measure CANCEL only
@@ -230,6 +228,7 @@ static BenchmarkResult benchmarkModify(uint64_t numOrders,
                                        InstrumentId instrumentId) {
 
   MatchingEngine engine;
+  BenchmarkTradeResults<MatchingEngine> trades(1);
 
   std::vector<uint64_t> latencies;
   latencies.reserve(numOrders);
@@ -245,7 +244,8 @@ static BenchmarkResult benchmarkModify(uint64_t numOrders,
 
     Order *order = new Order(i, Side::BUY, OrderType::LIMIT, 100, 1, i);
 
-    engine.execute(instrumentId, order);
+    trades.execute(engine, instrumentId, order);
+    trades.release();
 
     // --------------------------------------------------------
     // Modify
@@ -257,7 +257,7 @@ static BenchmarkResult benchmarkModify(uint64_t numOrders,
 
     auto start = std::chrono::steady_clock::now();
 
-    auto [response, trades] = engine.modify(instrumentId, i, 101, 1);
+    trades.modify(engine, instrumentId, i, 101, 1);
 
     auto end = std::chrono::steady_clock::now();
 
@@ -267,7 +267,7 @@ static BenchmarkResult benchmarkModify(uint64_t numOrders,
 
     latencies.push_back(latency);
 
-    cleanupTrades(trades);
+    trades.release();
 
     // --------------------------------------------------------
     // Cleanup
@@ -297,6 +297,7 @@ static BenchmarkResult benchmarkMarketOrders(uint64_t numOrders,
                                              InstrumentId instrumentId) {
 
   MatchingEngine engine;
+  BenchmarkTradeResults<MatchingEngine> trades(1);
 
   std::vector<uint64_t> latencies;
   latencies.reserve(numOrders);
@@ -312,7 +313,8 @@ static BenchmarkResult benchmarkMarketOrders(uint64_t numOrders,
 
     Order *sell = new Order(2 * i, Side::SELL, OrderType::LIMIT, 100, 1, 2 * i);
 
-    engine.execute(instrumentId, sell);
+    trades.execute(engine, instrumentId, sell);
+    trades.release();
 
     // --------------------------------------------------------
     // Incoming MARKET BUY
@@ -323,7 +325,7 @@ static BenchmarkResult benchmarkMarketOrders(uint64_t numOrders,
 
     auto start = std::chrono::steady_clock::now();
 
-    auto [response, trades] = engine.execute(instrumentId, marketBuy);
+    trades.execute(engine, instrumentId, marketBuy);
 
     auto end = std::chrono::steady_clock::now();
 
@@ -333,7 +335,7 @@ static BenchmarkResult benchmarkMarketOrders(uint64_t numOrders,
 
     latencies.push_back(latency);
 
-    cleanupTrades(trades);
+    trades.release();
 
     delete sell;
     delete marketBuy;

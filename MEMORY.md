@@ -13,6 +13,6 @@ Keep durable decisions and reproducible verification notes here. Put the source 
 
 - During the migration into `simx-v3`, all 132 engine checks passed. The comparison runner completed its six workloads, and a full `sim4` session with an empty LTP directory warned at startup and wrote a snapshot and latest link.
 - Commit `34e73f6` is the baseline used for the initial optimization comparison. The four standard workloads time engine calls on shallow books. Their loop runtimes also include setup and cleanup. The depth harness reports batch-average latency for resting add and cancel, and per-order latency for a 16-fill sweep. Treat short runs as harness checks and record the compiler, machine, workload, and trial count for performance comparisons.
-- `main.cpp` is a legacy driver. It passes string symbols to APIs that now take numeric IDs and fails to compile. `sims/sim4.cpp` is the session entry point for engine and LTP work.
+- `main.cpp` is a legacy single-instrument driver for ALPHA. `sims/sim4.cpp` is the session entry point for engine and LTP work.
 - Keep these existing behaviors in mind when reviewing vendor-facing changes. A same-price size reduction requeues, replace resets the current order's quantity accounting, and a partially filled market order can report unfilled quantity without a working order.
 - The README contains old references to `matching_engine_docs.md`. The actual guide is [docs/matchingEngine.md](docs/matchingEngine.md). Verify documentation claims against source and tests when touching those sections.

@@ -584,7 +584,21 @@ Typical meanings:
 
 ## 17. Trade Generation
 
-A successful match generates a `Trade`.
+A successful match appends a `Trade` value to the caller's result buffer.
+Reserve the expected number of fills during warmup and reuse the same buffer
+for subsequent commands.
+
+```cpp
+std::vector<Trade> fills;
+fills.reserve(64);  // Example capacity for the caller's workload.
+const auto response = engine.execute(instrument, &order, fills);
+```
+
+`execute` and `modify` return an `OrderResponse` and reset the supplied buffer
+on each command, including rejected commands. Read or copy any fills you need
+before reusing it. The vector can grow when a single order sweeps more makers
+than reserved. The response reports unfilled quantity and the vector contains
+only completed fills.
 
 Current structure:
 

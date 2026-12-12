@@ -56,12 +56,12 @@ public:
   std::pair<OrderResponse, Order *> cancel(const Instrument &symbol,
                                            uint64_t orderId);
 
-  std::pair<OrderResponse, std::vector<Trade *>>
-  execute(const Instrument &symbol, Order *order);
+  // Commands replace the caller's trade results and retain the buffer's capacity.
+  OrderResponse execute(const Instrument &symbol, Order *order,
+                        std::vector<Trade> &executedTrades);
 
-  std::pair<OrderResponse, std::vector<Trade *>>
-  modify(const Instrument &symbol, uint64_t orderId, uint64_t newPrice,
-         uint64_t newQuantity);
+  OrderResponse modify(const Instrument &symbol, uint64_t orderId, uint64_t newPrice,
+                       uint64_t newQuantity, std::vector<Trade> &executedTrades);
 
   void printOrderBook(const Instrument &symbol);
 };

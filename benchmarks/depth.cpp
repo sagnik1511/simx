@@ -1,4 +1,4 @@
-#include "simx/simx.hpp"
+#include "benchmarks/trade_results.hpp"
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
@@ -6,12 +6,6 @@
 #include <vector>
 
 using Clock = std::chrono::steady_clock;
-
-void destroyTrades(const std::vector<Trade*>& trades) {
-  for (auto* trade : trades) {
-    delete trade;
-  }
-}
 
 void printTiming(const char* name, std::vector<double>& timings) {
   std::sort(timings.begin(), timings.end());
@@ -26,11 +20,13 @@ int main() {
   constexpr std::size_t kBatch = 256;
   constexpr std::size_t kBatches = 4'096;
   MatchingEngine engine;
+  BenchmarkTradeResults<MatchingEngine> warmTrades(0);
   std::vector<Order> anchors;
   anchors.reserve(kPriceLevels * kOrdersPerLevel);
   for (std::size_t i = 0; i < kPriceLevels * kOrdersPerLevel; ++i) {
     anchors.emplace_back(i, Side::BUY, OrderType::LIMIT, 1000 + i / kOrdersPerLevel, 1, 0);
-    destroyTrades(engine.execute(0, &anchors.back()).second);
+    warmTrades.execute(engine, 0, &anchors.back());
+    warmTrades.release();
   }
 
   std::vector<double> timings;
@@ -41,7 +37,8 @@ int main() {
       const auto i = batch * kBatch + entry;
       const uint64_t level = (i * 41) % kPriceLevels;
       Order probe{anchors.size() + i, Side::BUY, OrderType::LIMIT, 1000 + level, 1, 0};
-      destroyTrades(engine.execute(0, &probe).second);
+      warmTrades.execute(engine, 0, &probe);
+      warmTrades.release();
       if (engine.cancel(0, probe.orderId).second != &probe) {
         return 1;
       }
@@ -54,6 +51,7 @@ int main() {
   constexpr std::size_t kSweepDepth = 16;
   constexpr std::size_t kSweeps = 100'000;
   MatchingEngine sweepEngine;
+  BenchmarkTradeResults<MatchingEngine> sweepTrades(kSweepDepth);
   std::vector<Order> resting;
   resting.reserve(kSweepDepth);
   timings.clear();
@@ -63,19 +61,20 @@ int main() {
     for (std::size_t j = 0; j < kSweepDepth; ++j) {
       resting.emplace_back(i * (kSweepDepth + 1) + j, Side::SELL,
                            OrderType::LIMIT, 1000 + j, 1, 0);
-      destroyTrades(sweepEngine.execute(0, &resting.back()).second);
+      sweepTrades.execute(sweepEngine, 0, &resting.back());
+      sweepTrades.release();
     }
     Order taker{i * (kSweepDepth + 1) + kSweepDepth, Side::BUY, OrderType::MARKET,
                 0, kSweepDepth, 0};
     const auto start = Clock::now();
-    auto [report, trades] = sweepEngine.execute(0, &taker);
+    const auto report = sweepTrades.execute(sweepEngine, 0, &taker);
     const auto elapsed = Clock::now() - start;
     timings.push_back(std::chrono::duration<double, std::nano>(elapsed).count());
-    fillCount += trades.size();
+    fillCount += sweepTrades.fillCount();
     if (report.status != OrderStatus::FILLED) {
       return 1;
     }
-    destroyTrades(trades);
+    sweepTrades.release();
     resting.clear();
   }
   printTiming("16-fill market sweep", timings);

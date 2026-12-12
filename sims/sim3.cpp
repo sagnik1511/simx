@@ -272,37 +272,29 @@ struct RestingOrderTracker {
 // Trade processing
 // ============================================================
 
-static void processTrades(std::vector<Trade *> &trades, MarketStats &stats,
+static void processTrades(const std::vector<Trade> &trades, MarketStats &stats,
                           RestingOrderTracker &restingOrders) {
 
-  for (Trade *trade : trades) {
-
-    if (trade == nullptr)
-      continue;
-
+  for (const Trade &trade : trades) {
     stats.trades++;
-    stats.tradedQuantity += trade->quantity;
+    stats.tradedQuantity += trade.quantity;
 
     // Existing BUY was consumed.
-    Order *buyOrder = restingOrders.get(trade->buyOrderId);
+    Order *buyOrder = restingOrders.get(trade.buyOrderId);
 
     if (buyOrder != nullptr && buyOrder->remQuantity == 0) {
-      restingOrders.remove(trade->buyOrderId);
+      restingOrders.remove(trade.buyOrderId);
       delete buyOrder;
     }
 
     // Existing SELL was consumed.
-    Order *sellOrder = restingOrders.get(trade->sellOrderId);
+    Order *sellOrder = restingOrders.get(trade.sellOrderId);
 
     if (sellOrder != nullptr && sellOrder->remQuantity == 0) {
-      restingOrders.remove(trade->sellOrderId);
+      restingOrders.remove(trade.sellOrderId);
       delete sellOrder;
     }
-
-    delete trade;
   }
-
-  trades.clear();
 }
 
 // ============================================================
@@ -312,6 +304,8 @@ static void processTrades(std::vector<Trade *> &trades, MarketStats &stats,
 int main() {
 
   MatchingEngine engine;
+  std::vector<Trade> trades;
+  trades.reserve(64);
 
   MarketStats stats;
 
@@ -527,8 +521,7 @@ int main() {
 
       auto start = std::chrono::steady_clock::now();
 
-      auto [response, trades] =
-          engine.modify(instrumentId, orderId, newPrice, newQuantity);
+      const auto response = engine.modify(instrumentId, orderId, newPrice, newQuantity, trades);
 
       auto end = std::chrono::steady_clock::now();
 
@@ -578,7 +571,7 @@ int main() {
 
       auto start = std::chrono::steady_clock::now();
 
-      auto [response, trades] = engine.execute(instrumentId, order);
+      const auto response = engine.execute(instrumentId, order, trades);
 
       auto end = std::chrono::steady_clock::now();
 
@@ -695,7 +688,7 @@ int main() {
 
     auto start = std::chrono::steady_clock::now();
 
-    auto [response, trades] = engine.execute(instrumentId, order);
+    const auto response = engine.execute(instrumentId, order, trades);
 
     auto end = std::chrono::steady_clock::now();
 

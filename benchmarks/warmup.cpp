@@ -51,6 +51,7 @@ void printTimings(const char *label, Timings timings) {
 void measureFirstOrders(const std::vector<Instrument> &instruments, bool warm,
                         Timings &firstOrders, Timings &warmups) {
   MatchingEngine engine;
+  std::vector<Trade> trades;
   if (warm) {
     const auto start = Clock::now();
     engine.warmUp(instruments, 64);
@@ -60,9 +61,9 @@ void measureFirstOrders(const std::vector<Instrument> &instruments, bool warm,
   for (const Instrument symbol : instruments) {
     Order order{1, Side::BUY, OrderType::LIMIT, 50000, 1, 0};
     const auto start = Clock::now();
-    const auto result = engine.execute(symbol, &order);
+    const auto result = engine.execute(symbol, &order, trades);
     firstOrders.push_back(std::chrono::duration_cast<Nanoseconds>(Clock::now() - start).count());
-    if (result.first.status != OrderStatus::ACCEPTED ||
+    if (result.status != OrderStatus::ACCEPTED ||
         engine.cancel(symbol, order.orderId).second != &order) {
       std::abort();
     }
@@ -77,6 +78,7 @@ void measureIndexGrowth(bool reserve) {
   inserts.reserve(liveOrders);
   Timings growth;
   MatchingEngine engine;
+  std::vector<Trade> trades;
   // Prepare the book in both runs to isolate growth of the live-order index.
   engine.warmUp({0}, reserve ? liveOrders : 0);
 
@@ -85,10 +87,10 @@ void measureIndexGrowth(bool reserve) {
     orders.emplace_back(i, Side::BUY, OrderType::LIMIT, 100, 1, 0);
     const auto before = allocations;
     const auto start = Clock::now();
-    const auto result = engine.execute(0, &orders.back());
+    const auto result = engine.execute(0, &orders.back(), trades);
     const auto elapsed = std::chrono::duration_cast<Nanoseconds>(Clock::now() - start).count();
     const auto orderAllocations = allocations - before;
-    if (result.first.status != OrderStatus::ACCEPTED) {
+    if (result.status != OrderStatus::ACCEPTED) {
       std::abort();
     }
 
@@ -125,9 +127,10 @@ bool verifyTeardown() {
   {
     MatchingEngine engine;
     engine.warmUp({0, 1}, 64);
-    const auto buy = engine.execute(0, &bid);
-    const auto sell = engine.execute(0, &ask);
-    if (buy.first.status != OrderStatus::ACCEPTED || sell.first.status != OrderStatus::ACCEPTED) {
+    std::vector<Trade> trades;
+    const auto buy = engine.execute(0, &bid, trades);
+    const auto sell = engine.execute(0, &ask, trades);
+    if (buy.status != OrderStatus::ACCEPTED || sell.status != OrderStatus::ACCEPTED) {
       return false;
     }
   }

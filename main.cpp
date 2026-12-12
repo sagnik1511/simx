@@ -23,15 +23,11 @@ struct MarketStats {
   uint64_t cancelled = 0;
 };
 
-static void cleanupTrades(std::vector<Trade *> &trades, MarketStats &stats) {
+static void recordTrades(const std::vector<Trade> &trades, MarketStats &stats) {
 
-  for (Trade *trade : trades) {
-
-    if (trade != nullptr) {
-      stats.trades++;
-      stats.tradedQuantity += trade->quantity;
-      delete trade;
-    }
+  for (const Trade &trade : trades) {
+    stats.trades++;
+    stats.tradedQuantity += trade.quantity;
   }
 }
 
@@ -51,6 +47,9 @@ static const char *statusToString(OrderStatus status) {
   case OrderStatus::CANCELLED:
     return "CANCELLED";
 
+  case OrderStatus::MODIFIED:
+    return "MODIFIED";
+
   case OrderStatus::REJECTED:
     return "REJECTED";
   }
@@ -62,9 +61,11 @@ int main() {
 
   constexpr uint64_t NUM_EVENTS = 100'000;
 
-  const std::string symbol = "AAPL";
+  constexpr Instrument symbol = 0;
 
   MatchingEngine engine;
+  std::vector<Trade> trades;
+  trades.reserve(64);
 
   MarketStats stats;
 
@@ -195,11 +196,11 @@ int main() {
        * current benchmark assumptions.
        */
 
-      auto [response, trades] = engine.modify(symbol, orderId, newPrice, 1);
+      const auto response = engine.modify(symbol, orderId, newPrice, 1, trades);
 
       stats.modifies++;
 
-      cleanupTrades(trades, stats);
+      recordTrades(trades, stats);
 
       /*
        * If the order was fully matched, it is no longer
@@ -232,12 +233,12 @@ int main() {
       Order *order =
           new Order(nextOrderId++, side, OrderType::MARKET, 0, quantity, event);
 
-      auto [response, trades] = engine.execute(symbol, order);
+      const auto response = engine.execute(symbol, order, trades);
 
       stats.orders++;
       stats.marketOrders++;
 
-      cleanupTrades(trades, stats);
+      recordTrades(trades, stats);
 
       if (response.status == OrderStatus::FILLED) {
         stats.filled++;
@@ -290,12 +291,12 @@ int main() {
     Order *order = new Order(nextOrderId++, side, OrderType::LIMIT, price,
                              quantity, event);
 
-    auto [response, trades] = engine.execute(symbol, order);
+    const auto response = engine.execute(symbol, order, trades);
 
     stats.orders++;
     stats.limitOrders++;
 
-    cleanupTrades(trades, stats);
+    recordTrades(trades, stats);
 
     /*
      * If the order still has quantity, it is resting.

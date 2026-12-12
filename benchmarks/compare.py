@@ -36,7 +36,7 @@ def build(engine, output, iterations):
     if not sources:
         raise ValueError(f"No matching engine source files found in {engine}")
     flags = ["-std=c++17", "-O2", "-Wall", "-Wextra", f"-I{engine}",
-             f"-I{engine / 'simx' / 'include'}"]
+             f"-I{engine / 'simx' / 'include'}", f"-I{REPO}"]
     for program, source in (
         ("benchmark", REPO / "benchmark.cpp"),
         ("depth", REPO / "benchmarks" / "depth.cpp"),

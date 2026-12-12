@@ -134,28 +134,21 @@ void MatchingEngine::printOrderBook(const Instrument &symbol) {
   std::cout << Color::Reset << '\n';
 }
 
-std::pair<OrderResponse, std::vector<Trade *>>
-MatchingEngine::execute(const Instrument &symbol, Order *order) {
-
-  std::vector<Trade *> executedTrades;
+OrderResponse MatchingEngine::execute(const Instrument &symbol, Order *order,
+                                      std::vector<Trade> &executedTrades) try {
+  executedTrades.clear();
 
   if (orderIdx.find(order->orderId) != orderIdx.end()) {
     // std::cerr << "Order ID already exists: " << order->orderId << std::endl;
-    return std::make_pair(
-        OrderResponse(order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()),
-        std::move(executedTrades));
+    return {order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()};
   }
 
   if (symbol >= INSTRUMENT_REGISTRY_SIZE) {
-    return std::make_pair(
-        OrderResponse(order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()),
-        std::move(executedTrades));
+    return {order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()};
   }
 
   if (order->orderType == OrderType::LIMIT && !validPrice(order->price)) {
-    return std::make_pair(
-        OrderResponse(order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()),
-        std::move(executedTrades));
+    return {order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()};
   }
 
   // Iterate through the opposite side of the order book and match orders
@@ -194,13 +187,9 @@ MatchingEngine::execute(const Instrument &symbol, Order *order) {
           // quantities of the two orders
           uint64_t tradeQuantity =
               std::min(order->remQuantity, sellOrder->remQuantity);
-          Trade *trade =
-              new Trade(++tradeIdCounter, order->orderId, sellOrder->orderId,
-                        bestAskPrice, tradeQuantity, nowNano());
-
-          // Add the trade to the executed trades and update the remaining
-          // quantities
-          executedTrades.push_back(trade);
+          executedTrades.emplace_back(tradeIdCounter + 1, order->orderId, sellOrder->orderId,
+                                      bestAskPrice, tradeQuantity, nowNano());
+          ++tradeIdCounter;
           order->remQuantity -= tradeQuantity;
           sellOrder->remQuantity -= tradeQuantity;
 
@@ -249,13 +238,9 @@ MatchingEngine::execute(const Instrument &symbol, Order *order) {
           uint64_t tradeQuantity =
               std::min(order->remQuantity, buyOrder->remQuantity);
 
-          Trade *trade =
-              new Trade(++tradeIdCounter, buyOrder->orderId, order->orderId,
-                        bestBidPrice, tradeQuantity, nowNano());
-
-          // Add the trade to the executed trades and update the remaining
-          // quantities
-          executedTrades.push_back(trade);
+          executedTrades.emplace_back(tradeIdCounter + 1, buyOrder->orderId, order->orderId,
+                                      bestBidPrice, tradeQuantity, nowNano());
+          ++tradeIdCounter;
           order->remQuantity -= tradeQuantity;
           buyOrder->remQuantity -= tradeQuantity;
 
@@ -282,11 +267,7 @@ MatchingEngine::execute(const Instrument &symbol, Order *order) {
   }
 
   if (!executedTrades.empty()) {
-    lastTradedPrices[symbol] = executedTrades.back()->price;
-  }
-
-  if (order->remQuantity > 0) {
-    executedTrades.push_back(nullptr);
+    lastTradedPrices[symbol] = executedTrades.back().price;
   }
 
   // Create an OrderResponse object to return the status of the order
@@ -303,8 +284,14 @@ MatchingEngine::execute(const Instrument &symbol, Order *order) {
     response.status = OrderStatus::PARTIALLY_FILLED;
   }
 
-  return std::make_pair(response, std::move(executedTrades));
-};
+  return response;
+} catch (...) {
+  // Earlier fills remain committed if the result buffer runs out of memory.
+  if (!executedTrades.empty()) {
+    lastTradedPrices[symbol] = executedTrades.back().price;
+  }
+  throw;
+}
 
 Order *MatchingEngine::removeOrder(const Instrument &symbol, uint64_t orderId) {
   auto idx = orderIdx.find(orderId);
@@ -368,21 +355,23 @@ MatchingEngine::cancel(const Instrument &symbol, uint64_t orderId) {
                         order);
 }
 
-std::pair<OrderResponse, std::vector<Trade *>>
-MatchingEngine::modify(const Instrument &symbol, uint64_t orderId,
-                       uint64_t newPrice, uint64_t newQuantity) {
+OrderResponse MatchingEngine::modify(const Instrument &symbol, uint64_t orderId,
+                                     uint64_t newPrice, uint64_t newQuantity,
+                                     std::vector<Trade> &executedTrades) {
   if (!validPrice(newPrice)) {
-    return {OrderResponse(orderId, OrderStatus::REJECTED, 0, 0, nowNano()), {}};
+    executedTrades.clear();
+    return {orderId, OrderStatus::REJECTED, 0, 0, nowNano()};
   }
 
   Order *order = removeOrder(symbol, orderId);
   if (order == nullptr) {
-    return {OrderResponse(orderId, OrderStatus::REJECTED, 0, 0, nowNano()), {}};
+    executedTrades.clear();
+    return {orderId, OrderStatus::REJECTED, 0, 0, nowNano()};
   }
 
   // Modify cancelled order
   order->price = newPrice;
   order->quantity = order->remQuantity = newQuantity;
 
-  return execute(symbol, order);
+  return execute(symbol, order, executedTrades);
 }

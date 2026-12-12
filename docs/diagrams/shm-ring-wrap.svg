@@ -2,13 +2,41 @@
   <title id="title">SPSC ring reuse at wraparound</title>
   <desc id="desc">Four-slot example. A full ring has read position 0 and write position 4. The consumer copies A from slot 0 and advances read to 1. The producer writes E to physical slot 0 at logical position 4 and advances write to 5. FIFO is then B, C, D, E.</desc>
   <style>
-    text { font-family: system-ui, sans-serif; fill: #f4f7fc; }
+    :root {
+      --canvas: #fff4df;
+      --surface: #fffdf7;
+      --outline: #91846f;
+      --text: #172749;
+      --detail: #435370;
+      --blue: #1947c5;
+      --blue-surface: #e3edff;
+      --green: #15684f;
+      --green-surface: #e6f4eb;
+      --orange: #874419;
+      --orange-surface: #fff0d9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #081525;
+        --surface: #17263a;
+        --outline: #405674;
+        --text: #f4f7fc;
+        --detail: #c6d4e6;
+        --blue: #75b8ff;
+        --blue-surface: #18334f;
+        --green: #69e2b1;
+        --green-surface: #163f3a;
+        --orange: #ffbc83;
+        --orange-surface: #3a2b28;
+      }
+    }
+    text { font-family: system-ui, sans-serif; fill: var(--text); }
     .label { font-size: 13px; font-weight: 750; letter-spacing: 1.15px; }
     .heading { font-size: 20px; font-weight: 700; }
-    .detail { font-size: 15px; fill: #c6d4e6; }
+    .detail { font-size: 15px; fill: var(--detail); }
     .mono { font: 650 16px ui-monospace, monospace; }
   </style>
-  <rect width="760" height="334" rx="20" fill="#0b1322"/>
+  <rect width="760" height="334" rx="20" fill="var(--canvas)"/>
   <text class="label" x="230" y="39" text-anchor="middle">SLOT 0</text>
   <text class="label" x="330" y="39" text-anchor="middle">SLOT 1</text>
   <text class="label" x="430" y="39" text-anchor="middle">SLOT 2</text>
@@ -16,38 +44,38 @@
   <text class="label" x="646" y="39" text-anchor="middle">POSITIONS</text>
   <text class="heading" x="22" y="76">Ring fills</text>
   <text class="detail" x="22" y="100">Oldest is A</text>
-  <rect x="189" y="53" width="82" height="54" rx="10" fill="#3a2b28" stroke="#ffbc83"/>
+  <rect x="189" y="53" width="82" height="54" rx="10" fill="var(--orange-surface)" stroke="var(--orange)"/>
   <text class="heading" x="230" y="86" text-anchor="middle">A</text>
-  <rect x="289" y="53" width="82" height="54" rx="10" fill="#18334f" stroke="#75b8ff"/>
+  <rect x="289" y="53" width="82" height="54" rx="10" fill="var(--blue-surface)" stroke="var(--blue)"/>
   <text class="heading" x="330" y="86" text-anchor="middle">B</text>
-  <rect x="389" y="53" width="82" height="54" rx="10" fill="#18334f" stroke="#75b8ff"/>
+  <rect x="389" y="53" width="82" height="54" rx="10" fill="var(--blue-surface)" stroke="var(--blue)"/>
   <text class="heading" x="430" y="86" text-anchor="middle">C</text>
-  <rect x="489" y="53" width="82" height="54" rx="10" fill="#18334f" stroke="#75b8ff"/>
+  <rect x="489" y="53" width="82" height="54" rx="10" fill="var(--blue-surface)" stroke="var(--blue)"/>
   <text class="heading" x="530" y="86" text-anchor="middle">D</text>
   <text class="mono" x="646" y="86" text-anchor="middle">R 0  W 4</text>
   <text class="heading" x="22" y="150">Reader copies A</text>
   <text class="detail" x="22" y="174">Slot 0 is reusable</text>
-  <rect x="189" y="127" width="82" height="54" rx="10" fill="#17263a" stroke="#405674"/>
+  <rect x="189" y="127" width="82" height="54" rx="10" fill="var(--surface)" stroke="var(--outline)"/>
   <text class="heading" x="230" y="160" text-anchor="middle">–</text>
-  <rect x="289" y="127" width="82" height="54" rx="10" fill="#18334f" stroke="#75b8ff"/>
+  <rect x="289" y="127" width="82" height="54" rx="10" fill="var(--blue-surface)" stroke="var(--blue)"/>
   <text class="heading" x="330" y="160" text-anchor="middle">B</text>
-  <rect x="389" y="127" width="82" height="54" rx="10" fill="#18334f" stroke="#75b8ff"/>
+  <rect x="389" y="127" width="82" height="54" rx="10" fill="var(--blue-surface)" stroke="var(--blue)"/>
   <text class="heading" x="430" y="160" text-anchor="middle">C</text>
-  <rect x="489" y="127" width="82" height="54" rx="10" fill="#18334f" stroke="#75b8ff"/>
+  <rect x="489" y="127" width="82" height="54" rx="10" fill="var(--blue-surface)" stroke="var(--blue)"/>
   <text class="heading" x="530" y="160" text-anchor="middle">D</text>
   <text class="mono" x="646" y="160" text-anchor="middle">R 1  W 4</text>
   <text class="heading" x="22" y="224">Writer stores E</text>
   <text class="detail" x="22" y="248">Slot index wraps to 0</text>
-  <rect x="189" y="201" width="82" height="54" rx="10" fill="#163f3a" stroke="#69e2b1"/>
+  <rect x="189" y="201" width="82" height="54" rx="10" fill="var(--green-surface)" stroke="var(--green)"/>
   <text class="heading" x="230" y="234" text-anchor="middle">E</text>
-  <rect x="289" y="201" width="82" height="54" rx="10" fill="#18334f" stroke="#75b8ff"/>
+  <rect x="289" y="201" width="82" height="54" rx="10" fill="var(--blue-surface)" stroke="var(--blue)"/>
   <text class="heading" x="330" y="234" text-anchor="middle">B</text>
-  <rect x="389" y="201" width="82" height="54" rx="10" fill="#18334f" stroke="#75b8ff"/>
+  <rect x="389" y="201" width="82" height="54" rx="10" fill="var(--blue-surface)" stroke="var(--blue)"/>
   <text class="heading" x="430" y="234" text-anchor="middle">C</text>
-  <rect x="489" y="201" width="82" height="54" rx="10" fill="#18334f" stroke="#75b8ff"/>
+  <rect x="489" y="201" width="82" height="54" rx="10" fill="var(--blue-surface)" stroke="var(--blue)"/>
   <text class="heading" x="530" y="234" text-anchor="middle">D</text>
   <text class="mono" x="646" y="234" text-anchor="middle">R 1  W 5</text>
-  <rect x="22" y="278" width="716" height="38" rx="10" fill="#17263a" stroke="#405674"/>
+  <rect x="22" y="278" width="716" height="38" rx="10" fill="var(--surface)" stroke="var(--outline)"/>
   <text class="label" x="37" y="302">Next reads in FIFO order</text>
   <text class="mono" x="278" y="302">B  →  C  →  D  →  E</text>
   <text class="detail" x="535" y="302">Physical slots: 1, 2, 3, 0</text>

@@ -3,36 +3,72 @@
   <desc id="desc">A client sends authenticated TCP commands through the order gateway and orders ring to the matching worker. Private results return through their own ring and the same TCP session. Public events travel through a third ring, a separate distributor and a separate TCP connection.</desc>
   <defs>
     <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
-      <path d="M24 0H0V24" fill="none" stroke="#25354b" stroke-opacity=".36"/>
+      <path d="M24 0H0V24" fill="none" stroke="var(--grid)" stroke-opacity=".36"/>
     </pattern>
     <marker id="blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="m0 0 8 4-8 4z" fill="#75b8ff"/>
+      <path d="m0 0 8 4-8 4z" fill="var(--blue)"/>
     </marker>
     <marker id="pink" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="m0 0 8 4-8 4z" fill="#f4a7eb"/>
+      <path d="m0 0 8 4-8 4z" fill="var(--pink)"/>
     </marker>
     <marker id="mint" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="m0 0 8 4-8 4z" fill="#69e2b1"/>
+      <path d="m0 0 8 4-8 4z" fill="var(--green)"/>
     </marker>
   </defs>
   <style>
+    :root {
+      --canvas: #fff4df;
+      --surface: #fffdf7;
+      --group: #f4ebd8;
+      --grid: #ab9d86;
+      --group-outline: #988a74;
+      --node-outline: #8e806c;
+      --text: #172749;
+      --detail: #435370;
+      --group-label: #485b78;
+      --blue: #1947c5;
+      --blue-surface: #e3edff;
+      --green: #15684f;
+      --green-surface: #e6f4eb;
+      --pink: #882c7e;
+      --pink-surface: #f7e8f3;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #081525;
+        --surface: #17263a;
+        --group: #122034;
+        --grid: #25354b;
+        --group-outline: #334761;
+        --node-outline: #526681;
+        --text: #f4f7fc;
+        --detail: #c6d4e6;
+        --group-label: #adc0d7;
+        --blue: #75b8ff;
+        --blue-surface: #18334f;
+        --green: #69e2b1;
+        --green-surface: #163f3a;
+        --pink: #f4a7eb;
+        --pink-surface: #32243b;
+      }
+    }
     text { font-family: system-ui, sans-serif; }
-    :where(text:not([fill])) { fill: #f4f7fc; }
-    .zone { font-size: 13px; font-weight: 700; letter-spacing: 1.5px; fill: #adc0d7; }
+    :where(text:not([fill])) { fill: var(--text); }
+    .zone { font-size: 13px; font-weight: 700; letter-spacing: 1.5px; fill: var(--group-label); }
     .heading { font-size: 19px; font-weight: 700; }
-    .detail { font-size: 14px; fill: #becce0; }
+    .detail { font-size: 14px; fill: var(--detail); }
     .channel { font-size: 16px; font-weight: 650; }
     .label { font-size: 14px; font-weight: 650; }
-    .node { fill: #17263a; stroke: #526681; }
-    .command { stroke: #75b8ff; marker-end: url(#blue); }
-    .private { stroke: #f4a7eb; stroke-dasharray: 7 5; marker-end: url(#pink); }
-    .public { stroke: #69e2b1; marker-end: url(#mint); }
+    .node { fill: var(--surface); stroke: var(--node-outline); }
+    .command { stroke: var(--blue); marker-end: url(#blue); }
+    .private { stroke: var(--pink); stroke-dasharray: 7 5; marker-end: url(#pink); }
+    .public { stroke: var(--green); marker-end: url(#mint); }
     .wire { fill: none; stroke-width: 2.6; }
   </style>
-  <rect width="760" height="505" rx="20" fill="#0b1322"/>
+  <rect width="760" height="505" rx="20" fill="var(--canvas)"/>
   <rect x="12" y="12" width="736" height="481" rx="16" fill="url(#grid)"/>
-  <rect x="21" y="25" width="187" height="453" rx="13" fill="#122034" fill-opacity=".58" stroke="#334761"/>
-  <rect x="220" y="25" width="519" height="453" rx="13" fill="#122034" fill-opacity=".58" stroke="#334761"/>
+  <rect x="21" y="25" width="187" height="453" rx="13" fill="var(--group)" fill-opacity=".58" stroke="var(--group-outline)"/>
+  <rect x="220" y="25" width="519" height="453" rx="13" fill="var(--group)" fill-opacity=".58" stroke="var(--group-outline)"/>
   <text class="zone" x="37" y="53">TCP CLIENTS</text>
   <text class="zone" x="236" y="53">EXCHANGE HOST · PARTITION</text>
   <rect class="node" x="33" y="94" width="162" height="106" rx="12"/>
@@ -48,12 +84,12 @@
   <path class="wire private" d="M240 176H195"/>
   <path class="wire command" d="M405 122H416M547 122H558"/>
   <path class="wire private" d="M558 176H547M416 176H405"/>
-  <rect x="416" y="104" width="131" height="36" rx="8" fill="#18334f" stroke="#75b8ff"/>
+  <rect x="416" y="104" width="131" height="36" rx="8" fill="var(--blue-surface)" stroke="var(--blue)"/>
   <text class="channel" x="481.5" y="127" text-anchor="middle">Orders ring</text>
-  <rect x="416" y="158" width="131" height="36" rx="8" fill="#402745" stroke="#f4a7eb"/>
+  <rect x="416" y="158" width="131" height="36" rx="8" fill="var(--pink-surface)" stroke="var(--pink)"/>
   <text class="channel" x="481.5" y="181" text-anchor="middle">Results ring</text>
   <path class="wire public" d="M642 200V270"/>
-  <rect x="558" y="270" width="168" height="42" rx="8" fill="#163f3a" stroke="#69e2b1"/>
+  <rect x="558" y="270" width="168" height="42" rx="8" fill="var(--green-surface)" stroke="var(--green)"/>
   <text class="channel" x="642" y="297" text-anchor="middle">Market-data ring</text>
   <path class="wire public" d="M642 312V349H488V378"/>
   <rect class="node" x="371" y="378" width="234" height="77" rx="12"/>
@@ -63,7 +99,7 @@
   <text class="heading" x="386" y="410">Public distributor</text>
   <text class="detail" x="386" y="433">TCP · port 9001</text>
   <path class="wire public" d="M371 417H195"/>
-  <rect x="231" y="402" width="107" height="29" rx="6" fill="#122034"/>
+  <rect x="231" y="402" width="107" height="29" rx="6" fill="var(--group)"/>
   <text class="label" x="284.5" y="421" text-anchor="middle">Public TCP</text>
   <text class="zone" x="242" y="252">PATHS</text>
   <path class="wire command" d="M243 275h24"/>

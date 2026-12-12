@@ -2,34 +2,58 @@
   <title id="title">Worked example of price-time matching</title>
   <desc id="desc">An incoming buy order for seven at a limit of 102 matches ask A for three and ask B for two at 101 in FIFO order. It fills its final two against ask C at 102. Three units of C remain on the book.</desc>
   <style>
-    text { font-family: system-ui, sans-serif; fill: #f4f7fc; }
+    :root {
+      --canvas: #fff4df;
+      --surface: #fffdf7;
+      --outline: #91846f;
+      --text: #172749;
+      --detail: #435370;
+      --blue: #1947c5;
+      --blue-surface: #e3edff;
+      --green: #15684f;
+      --green-surface: #e6f4eb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #081525;
+        --surface: #17263a;
+        --outline: #405674;
+        --text: #f4f7fc;
+        --detail: #c6d4e6;
+        --blue: #75b8ff;
+        --blue-surface: #18334f;
+        --green: #69e2b1;
+        --green-surface: #163f3a;
+      }
+    }
+    text { font-family: system-ui, sans-serif; fill: var(--text); }
     .label { font-size: 13px; font-weight: 750; letter-spacing: 1.15px; }
     .heading { font-size: 20px; font-weight: 700; }
-    .detail { font-size: 15px; fill: #c6d4e6; }
+    .detail { font-size: 15px; fill: var(--detail); }
     .mono { font: 650 16px ui-monospace, monospace; }
   </style>
-  <rect width="760" height="328" rx="20" fill="#0b1322"/>
-  <rect x="22" y="22" width="716" height="51" rx="10" fill="#18334f" stroke="#75b8ff"/>
+  <rect width="760" height="328" rx="20" fill="var(--canvas)"/>
+  <rect x="22" y="22" width="716" height="51" rx="10" fill="var(--blue-surface)" stroke="var(--blue)"/>
   <text class="label" x="39" y="54">INCOMING BUY</text>
   <text class="heading" x="202" y="55">7 units · limit 102</text>
   <text class="label" x="23" y="124">Fill 1</text>
-  <rect x="101" y="91" width="231" height="49" rx="10" fill="#17263a" stroke="#405674"/>
+  <rect x="101" y="91" width="231" height="49" rx="10" fill="var(--surface)" stroke="var(--outline)"/>
   <text class="heading" x="116" y="122">A  ·  3 units @ 101</text>
-  <path d="M349 116H385m0-4 8 4-8 4z" fill="#75b8ff" stroke="#75b8ff" stroke-width="2"/>
-  <rect x="410" y="91" width="328" height="49" rx="10" fill="#163f3a" stroke="#69e2b1"/>
+  <path d="M349 116H385m0-4 8 4-8 4z" fill="var(--blue)" stroke="var(--blue)" stroke-width="2"/>
+  <rect x="410" y="91" width="328" height="49" rx="10" fill="var(--green-surface)" stroke="var(--green)"/>
   <text class="heading" x="425" y="122">3 @ 101 · A removed</text>
   <text class="label" x="23" y="185">Fill 2</text>
-  <rect x="101" y="152" width="231" height="49" rx="10" fill="#17263a" stroke="#405674"/>
+  <rect x="101" y="152" width="231" height="49" rx="10" fill="var(--surface)" stroke="var(--outline)"/>
   <text class="heading" x="116" y="183">B  ·  2 units @ 101</text>
-  <path d="M349 177H385m0-4 8 4-8 4z" fill="#75b8ff" stroke="#75b8ff" stroke-width="2"/>
-  <rect x="410" y="152" width="328" height="49" rx="10" fill="#163f3a" stroke="#69e2b1"/>
+  <path d="M349 177H385m0-4 8 4-8 4z" fill="var(--blue)" stroke="var(--blue)" stroke-width="2"/>
+  <rect x="410" y="152" width="328" height="49" rx="10" fill="var(--green-surface)" stroke="var(--green)"/>
   <text class="heading" x="425" y="183">2 @ 101 · B removed</text>
   <text class="label" x="23" y="246">Fill 3</text>
-  <rect x="101" y="213" width="231" height="49" rx="10" fill="#17263a" stroke="#405674"/>
+  <rect x="101" y="213" width="231" height="49" rx="10" fill="var(--surface)" stroke="var(--outline)"/>
   <text class="heading" x="116" y="244">C  ·  5 units @ 102</text>
-  <path d="M349 238H385m0-4 8 4-8 4z" fill="#75b8ff" stroke="#75b8ff" stroke-width="2"/>
-  <rect x="410" y="213" width="328" height="49" rx="10" fill="#163f3a" stroke="#69e2b1"/>
+  <path d="M349 238H385m0-4 8 4-8 4z" fill="var(--blue)" stroke="var(--blue)" stroke-width="2"/>
+  <rect x="410" y="213" width="328" height="49" rx="10" fill="var(--green-surface)" stroke="var(--green)"/>
   <text class="heading" x="425" y="244">2 @ 102 · C keeps 3</text>
-  <rect x="22" y="279" width="716" height="31" rx="10" fill="#17263a" stroke="#405674"/>
+  <rect x="22" y="279" width="716" height="31" rx="10" fill="var(--surface)" stroke="var(--outline)"/>
   <text class="detail" x="37" y="300">A arrived before B at 101. Each fill uses the resting ask’s price.</text>
 </svg>

@@ -101,3 +101,12 @@
     grid-row: 1;
   }
 }
+
+/* Embedded SVGs inherit the selected docs theme, independent of the OS setting. */
+[data-md-color-scheme="default"] .md-typeset img[src*="diagrams/"] {
+  color-scheme: light;
+}
+
+[data-md-color-scheme="slate"] .md-typeset img[src*="diagrams/"] {
+  color-scheme: dark;
+}

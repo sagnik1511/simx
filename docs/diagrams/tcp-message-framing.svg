@@ -1,60 +1,94 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 654" width="1060" height="654" role="img" aria-labelledby="title desc">
 <title id="title">Future TCP message framing</title>
 <desc id="desc">A hypothetical protocol uses a one-byte type with per-type fixed lengths for an acknowledgment and execution report. A snapshot uses a four-byte payload length. Three TCP reads demonstrate partial headers, coalesced frames and retained data.</desc>
-<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#245e9e"/></marker></defs>
+  <style>
+    :root {
+      --canvas: #fff4df;
+      --surface: #fffdf7;
+      --outline: #91846f;
+      --text: #172749;
+      --detail: #435370;
+      --blue: #1947c5;
+      --blue-surface: #e3edff;
+      --green: #15684f;
+      --green-surface: #e6f4eb;
+      --orange: #874419;
+      --orange-surface: #fff0d9;
+      --violet: #67448f;
+      --violet-surface: #f2eafb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #081525;
+        --surface: #17263a;
+        --outline: #405674;
+        --text: #f4f7fc;
+        --detail: #c6d4e6;
+        --blue: #75b8ff;
+        --blue-surface: #18334f;
+        --green: #69e2b1;
+        --green-surface: #163f3a;
+        --orange: #ffbc83;
+        --orange-surface: #3a2b28;
+        --violet: #cdb1ff;
+        --violet-surface: #302343;
+      }
+    }
+  </style>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="var(--blue)"/></marker></defs>
 <g font-family="system-ui, -apple-system, Segoe UI, sans-serif">
-<rect x="1" y="1" width="1058" height="652" rx="18" fill="#f6f9fc" stroke="#cbd7e4"/>
-<text x="34" y="51" font-size="29" fill="#17263b" font-weight="750" text-anchor="start">Future TCP message framing</text>
-<text x="34" y="79" font-size="17" fill="#465b73" font-weight="400" text-anchor="start">Illustrative format for a future protocol version. Frame sizes include the type byte.</text>
-<rect x="34" y="108" width="992" height="207" rx="10" fill="#ffffff" stroke="#cbd7e4"/>
-<text x="50" y="136" font-size="18" fill="#17263b" font-weight="700" text-anchor="start">The type byte tells the parser how to find the end</text>
-<text x="50" y="171" font-size="16" fill="#17263b" font-weight="650" text-anchor="start">01 · Order ack</text>
-<rect x="246" y="151" width="141" height="32" rx="6" fill="#e8f2ff" stroke="none"/>
-<text x="316.5" y="172" font-size="14" fill="#245e9e" font-weight="650" text-anchor="middle">Type · 1 B</text>
-<rect x="393" y="151" width="252" height="32" rx="6" fill="#e8f2ff" stroke="none"/>
-<text x="519.0" y="172" font-size="14" fill="#245e9e" font-weight="650" text-anchor="middle">Fixed fields · 47 B</text>
-<text x="786" y="172" font-size="15" fill="#245e9e" font-weight="650" text-anchor="start">48 B total</text>
-<text x="50" y="220" font-size="16" fill="#17263b" font-weight="650" text-anchor="start">02 · Execution report</text>
-<rect x="246" y="200" width="141" height="32" rx="6" fill="#e7f6ef" stroke="none"/>
-<text x="316.5" y="221" font-size="14" fill="#08715f" font-weight="650" text-anchor="middle">Type · 1 B</text>
-<rect x="393" y="200" width="252" height="32" rx="6" fill="#e7f6ef" stroke="none"/>
-<text x="519.0" y="221" font-size="14" fill="#08715f" font-weight="650" text-anchor="middle">Fixed fields · 79 B</text>
-<text x="786" y="221" font-size="15" fill="#08715f" font-weight="650" text-anchor="start">80 B total</text>
-<text x="50" y="269" font-size="16" fill="#17263b" font-weight="650" text-anchor="start">03 · Book snapshot</text>
-<rect x="246" y="249" width="141" height="32" rx="6" fill="#f0eafa" stroke="none"/>
-<text x="316.5" y="270" font-size="14" fill="#654298" font-weight="650" text-anchor="middle">Type · 1 B</text>
-<rect x="393" y="249" width="185" height="32" rx="6" fill="#f0eafa" stroke="none"/>
-<text x="485.5" y="270" font-size="14" fill="#654298" font-weight="650" text-anchor="middle">Payload length · 4 B</text>
-<rect x="584" y="249" width="164" height="32" rx="6" fill="#f0eafa" stroke="none"/>
-<text x="666.0" y="270" font-size="14" fill="#654298" font-weight="650" text-anchor="middle">Payload · 120 B</text>
-<text x="786" y="270" font-size="15" fill="#654298" font-weight="650" text-anchor="start">125 B in this example</text>
-<rect x="34" y="334" width="992" height="233" rx="10" fill="#ffffff" stroke="#cbd7e4"/>
-<text x="50" y="362" font-size="18" fill="#17263b" font-weight="700" text-anchor="start">The same byte stream may arrive in three reads</text>
-<text x="50" y="398" font-size="15" fill="#465b73" font-weight="650" text-anchor="start">Read 1</text>
-<rect x="132" y="377" width="181" height="32" rx="6" fill="#e8f2ff" stroke="none"/>
-<text x="222.5" y="398" font-size="14" fill="#245e9e" font-weight="650" text-anchor="middle">Ack · first 30 B</text>
-<path d="M 638 393 L 677 393" fill="none" stroke="#245e9e" stroke-width="2" marker-end="url(#arrow)"/>
-<text x="696" y="398" font-size="16" fill="#17263b" font-weight="650" text-anchor="start">Keep the partial ack.</text>
-<text x="50" y="450" font-size="15" fill="#465b73" font-weight="650" text-anchor="start">Read 2</text>
-<rect x="132" y="429" width="149" height="32" rx="6" fill="#e8f2ff" stroke="none"/>
-<text x="206.5" y="450" font-size="14" fill="#245e9e" font-weight="650" text-anchor="middle">Ack · final 18 B</text>
-<rect x="287" y="429" width="159" height="32" rx="6" fill="#e7f6ef" stroke="none"/>
-<text x="366.5" y="450" font-size="14" fill="#08715f" font-weight="650" text-anchor="middle">Report · all 80 B</text>
-<rect x="452" y="429" width="169" height="32" rx="6" fill="#f0eafa" stroke="none"/>
-<text x="536.5" y="450" font-size="14" fill="#654298" font-weight="650" text-anchor="middle">Snapshot · first 3 B</text>
-<path d="M 638 445 L 677 445" fill="none" stroke="#245e9e" stroke-width="2" marker-end="url(#arrow)"/>
-<text x="696" y="450" font-size="16" fill="#17263b" font-weight="650" text-anchor="start">Emit ack and report.</text>
-<text x="50" y="502" font-size="15" fill="#465b73" font-weight="650" text-anchor="start">Read 3</text>
-<rect x="132" y="481" width="149" height="32" rx="6" fill="#f0eafa" stroke="none"/>
-<text x="206.5" y="502" font-size="14" fill="#654298" font-weight="650" text-anchor="middle">Length · final 2 B</text>
-<rect x="287" y="481" width="159" height="32" rx="6" fill="#f0eafa" stroke="none"/>
-<text x="366.5" y="502" font-size="14" fill="#654298" font-weight="650" text-anchor="middle">Snapshot · 120 B</text>
-<path d="M 638 497 L 677 497" fill="none" stroke="#245e9e" stroke-width="2" marker-end="url(#arrow)"/>
-<text x="696" y="502" font-size="16" fill="#17263b" font-weight="650" text-anchor="start">Emit snapshot.</text>
-<text x="696" y="472" font-size="14" fill="#465b73" font-weight="400" text-anchor="start">Keep the partial snapshot header.</text>
-<text x="50" y="550" font-size="14" fill="#465b73" font-weight="400" text-anchor="start">Example outbound stream. Byte blocks are schematic.</text>
-<rect x="34" y="585" width="992" height="47" rx="10" fill="#fff3dc" stroke="none"/>
-<text x="50" y="614" font-size="16" fill="#8d5613" font-weight="750" text-anchor="start">Parser checks</text>
-<text x="172" y="614" font-size="16" fill="#17263b" font-weight="400" text-anchor="start">Wait for the full length header. Bound payload length. Reject unknown types.</text>
+<rect x="1" y="1" width="1058" height="652" rx="18" fill="var(--canvas)" stroke="var(--outline)"/>
+<text x="34" y="51" font-size="29" fill="var(--text)" font-weight="750" text-anchor="start">Future TCP message framing</text>
+<text x="34" y="79" font-size="17" fill="var(--detail)" font-weight="400" text-anchor="start">Illustrative format for a future protocol version. Frame sizes include the type byte.</text>
+<rect x="34" y="108" width="992" height="207" rx="10" fill="var(--surface)" stroke="var(--outline)"/>
+<text x="50" y="136" font-size="18" fill="var(--text)" font-weight="700" text-anchor="start">The type byte tells the parser how to find the end</text>
+<text x="50" y="171" font-size="16" fill="var(--text)" font-weight="650" text-anchor="start">01 · Order ack</text>
+<rect x="246" y="151" width="141" height="32" rx="6" fill="var(--blue-surface)" stroke="none"/>
+<text x="316.5" y="172" font-size="14" fill="var(--blue)" font-weight="650" text-anchor="middle">Type · 1 B</text>
+<rect x="393" y="151" width="252" height="32" rx="6" fill="var(--blue-surface)" stroke="none"/>
+<text x="519.0" y="172" font-size="14" fill="var(--blue)" font-weight="650" text-anchor="middle">Fixed fields · 47 B</text>
+<text x="786" y="172" font-size="15" fill="var(--blue)" font-weight="650" text-anchor="start">48 B total</text>
+<text x="50" y="220" font-size="16" fill="var(--text)" font-weight="650" text-anchor="start">02 · Execution report</text>
+<rect x="246" y="200" width="141" height="32" rx="6" fill="var(--green-surface)" stroke="none"/>
+<text x="316.5" y="221" font-size="14" fill="var(--green)" font-weight="650" text-anchor="middle">Type · 1 B</text>
+<rect x="393" y="200" width="252" height="32" rx="6" fill="var(--green-surface)" stroke="none"/>
+<text x="519.0" y="221" font-size="14" fill="var(--green)" font-weight="650" text-anchor="middle">Fixed fields · 79 B</text>
+<text x="786" y="221" font-size="15" fill="var(--green)" font-weight="650" text-anchor="start">80 B total</text>
+<text x="50" y="269" font-size="16" fill="var(--text)" font-weight="650" text-anchor="start">03 · Book snapshot</text>
+<rect x="246" y="249" width="141" height="32" rx="6" fill="var(--violet-surface)" stroke="none"/>
+<text x="316.5" y="270" font-size="14" fill="var(--violet)" font-weight="650" text-anchor="middle">Type · 1 B</text>
+<rect x="393" y="249" width="185" height="32" rx="6" fill="var(--violet-surface)" stroke="none"/>
+<text x="485.5" y="270" font-size="14" fill="var(--violet)" font-weight="650" text-anchor="middle">Payload length · 4 B</text>
+<rect x="584" y="249" width="164" height="32" rx="6" fill="var(--violet-surface)" stroke="none"/>
+<text x="666.0" y="270" font-size="14" fill="var(--violet)" font-weight="650" text-anchor="middle">Payload · 120 B</text>
+<text x="786" y="270" font-size="15" fill="var(--violet)" font-weight="650" text-anchor="start">125 B in this example</text>
+<rect x="34" y="334" width="992" height="233" rx="10" fill="var(--surface)" stroke="var(--outline)"/>
+<text x="50" y="362" font-size="18" fill="var(--text)" font-weight="700" text-anchor="start">The same byte stream may arrive in three reads</text>
+<text x="50" y="398" font-size="15" fill="var(--detail)" font-weight="650" text-anchor="start">Read 1</text>
+<rect x="132" y="377" width="181" height="32" rx="6" fill="var(--blue-surface)" stroke="none"/>
+<text x="222.5" y="398" font-size="14" fill="var(--blue)" font-weight="650" text-anchor="middle">Ack · first 30 B</text>
+<path d="M 638 393 L 677 393" fill="none" stroke="var(--blue)" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="696" y="398" font-size="16" fill="var(--text)" font-weight="650" text-anchor="start">Keep the partial ack.</text>
+<text x="50" y="450" font-size="15" fill="var(--detail)" font-weight="650" text-anchor="start">Read 2</text>
+<rect x="132" y="429" width="149" height="32" rx="6" fill="var(--blue-surface)" stroke="none"/>
+<text x="206.5" y="450" font-size="14" fill="var(--blue)" font-weight="650" text-anchor="middle">Ack · final 18 B</text>
+<rect x="287" y="429" width="159" height="32" rx="6" fill="var(--green-surface)" stroke="none"/>
+<text x="366.5" y="450" font-size="14" fill="var(--green)" font-weight="650" text-anchor="middle">Report · all 80 B</text>
+<rect x="452" y="429" width="169" height="32" rx="6" fill="var(--violet-surface)" stroke="none"/>
+<text x="536.5" y="450" font-size="14" fill="var(--violet)" font-weight="650" text-anchor="middle">Snapshot · first 3 B</text>
+<path d="M 638 445 L 677 445" fill="none" stroke="var(--blue)" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="696" y="450" font-size="16" fill="var(--text)" font-weight="650" text-anchor="start">Emit ack and report.</text>
+<text x="50" y="502" font-size="15" fill="var(--detail)" font-weight="650" text-anchor="start">Read 3</text>
+<rect x="132" y="481" width="149" height="32" rx="6" fill="var(--violet-surface)" stroke="none"/>
+<text x="206.5" y="502" font-size="14" fill="var(--violet)" font-weight="650" text-anchor="middle">Length · final 2 B</text>
+<rect x="287" y="481" width="159" height="32" rx="6" fill="var(--violet-surface)" stroke="none"/>
+<text x="366.5" y="502" font-size="14" fill="var(--violet)" font-weight="650" text-anchor="middle">Snapshot · 120 B</text>
+<path d="M 638 497 L 677 497" fill="none" stroke="var(--blue)" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="696" y="502" font-size="16" fill="var(--text)" font-weight="650" text-anchor="start">Emit snapshot.</text>
+<text x="696" y="472" font-size="14" fill="var(--detail)" font-weight="400" text-anchor="start">Keep the partial snapshot header.</text>
+<text x="50" y="550" font-size="14" fill="var(--detail)" font-weight="400" text-anchor="start">Example outbound stream. Byte blocks are schematic.</text>
+<rect x="34" y="585" width="992" height="47" rx="10" fill="var(--orange-surface)" stroke="none"/>
+<text x="50" y="614" font-size="16" fill="var(--orange)" font-weight="750" text-anchor="start">Parser checks</text>
+<text x="172" y="614" font-size="16" fill="var(--text)" font-weight="400" text-anchor="start">Wait for the full length header. Bound payload length. Reject unknown types.</text>
 </g>
 </svg>

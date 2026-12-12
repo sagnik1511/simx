@@ -1,60 +1,90 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 651" width="1060" height="651" role="img" aria-labelledby="title desc">
 <title id="title">Current SIMX gateway</title>
 <desc id="desc">Persistent TCP clients each supply a byte buffer. The gateway authenticates, replies with a login ACK or reject, drains complete 48-byte frames, and publishes sequenced 64-byte commands to a shared ring. A timeline shows two reads completing two order frames.</desc>
-<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#245e9e"/></marker></defs>
+  <style>
+    :root {
+      --canvas: #fff4df;
+      --surface: #fffdf7;
+      --outline: #91846f;
+      --text: #172749;
+      --detail: #435370;
+      --blue: #1947c5;
+      --blue-surface: #e3edff;
+      --green: #15684f;
+      --green-surface: #e6f4eb;
+      --orange: #874419;
+      --orange-surface: #fff0d9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #081525;
+        --surface: #17263a;
+        --outline: #405674;
+        --text: #f4f7fc;
+        --detail: #c6d4e6;
+        --blue: #75b8ff;
+        --blue-surface: #18334f;
+        --green: #69e2b1;
+        --green-surface: #163f3a;
+        --orange: #ffbc83;
+        --orange-surface: #3a2b28;
+      }
+    }
+  </style>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="var(--blue)"/></marker></defs>
 <g font-family="system-ui, -apple-system, Segoe UI, sans-serif">
-<rect x="1" y="1" width="1058" height="649" rx="18" fill="#f6f9fc" stroke="#cbd7e4"/>
-<text x="34" y="51" font-size="29" fill="#17263b" font-weight="750" text-anchor="start">Current SIMX gateway</text>
-<text x="34" y="79" font-size="17" fill="#465b73" font-weight="400" text-anchor="start">Multiple TCP sessions feed one shared-memory writer on the same host.</text>
-<rect x="34" y="108" width="176" height="218" rx="10" fill="#ffffff" stroke="#cbd7e4"/>
-<text x="50" y="136" font-size="18" fill="#17263b" font-weight="700" text-anchor="start">TCP clients</text>
-<rect x="50" y="151" width="144" height="32" rx="6" fill="#e8f2ff" stroke="none"/>
-<text x="122.0" y="172" font-size="14" fill="#245e9e" font-weight="650" text-anchor="middle">Client A</text>
-<rect x="50" y="194" width="144" height="32" rx="6" fill="#e7f6ef" stroke="none"/>
-<text x="122.0" y="215" font-size="14" fill="#08715f" font-weight="650" text-anchor="middle">Client B</text>
-<text x="50" y="253" font-size="15" fill="#465b73" font-weight="400" text-anchor="start">Persistent IPv4</text>
-<text x="50" y="275" font-size="15" fill="#465b73" font-weight="400" text-anchor="start">loopback sessions</text>
-<rect x="243" y="108" width="396" height="218" rx="10" fill="#ffffff" stroke="#cbd7e4"/>
-<text x="259" y="136" font-size="18" fill="#17263b" font-weight="700" text-anchor="start">Gateway</text>
-<text x="259" y="157" font-size="16" fill="#17263b" font-weight="600" text-anchor="start">1   Buffer TCP bytes per connection</text>
-<text x="259" y="183" font-size="16" fill="#17263b" font-weight="600" text-anchor="start">2   Authenticate and send a 1-byte reply</text>
-<text x="259" y="209" font-size="16" fill="#17263b" font-weight="600" text-anchor="start">3   Timestamp and validate complete frames</text>
-<text x="259" y="235" font-size="16" fill="#17263b" font-weight="600" text-anchor="start">4   Stamp participant and ingress sequence</text>
-<text x="259" y="271" font-size="15" fill="#465b73" font-weight="400" text-anchor="start">Rotate the starting connection each pass.</text>
-<text x="259" y="294" font-size="15" fill="#465b73" font-weight="400" text-anchor="start">Process up to 8 frames per client on each pass.</text>
-<rect x="672" y="108" width="164" height="218" rx="10" fill="#ffffff" stroke="#cbd7e4"/>
-<text x="688" y="136" font-size="18" fill="#17263b" font-weight="700" text-anchor="start">SHM ring</text>
-<text x="688" y="165" font-size="17" fill="#17263b" font-weight="650" text-anchor="start">1,024 slots</text>
-<text x="688" y="191" font-size="15" fill="#465b73" font-weight="400" text-anchor="start">64 B per command</text>
-<text x="688" y="219" font-size="15" fill="#465b73" font-weight="400" text-anchor="start">One writer</text>
-<text x="688" y="242" font-size="15" fill="#465b73" font-weight="400" text-anchor="start">One reader</text>
-<rect x="869" y="108" width="157" height="218" rx="10" fill="#ffffff" stroke="#cbd7e4"/>
-<text x="885" y="136" font-size="18" fill="#17263b" font-weight="700" text-anchor="start">Demo receiver</text>
-<text x="885" y="165" font-size="15" fill="#465b73" font-weight="400" text-anchor="start">Polls the ring</text>
-<text x="885" y="190" font-size="15" fill="#465b73" font-weight="400" text-anchor="start">Reads in FIFO</text>
-<text x="885" y="215" font-size="15" fill="#465b73" font-weight="400" text-anchor="start">Prints commands</text>
-<path d="M 213 210 L 239 210" fill="none" stroke="#245e9e" stroke-width="2" marker-end="url(#arrow)"/>
-<path d="M 642 210 L 668 210" fill="none" stroke="#245e9e" stroke-width="2" marker-end="url(#arrow)"/>
-<path d="M 839 210 L 865 210" fill="none" stroke="#245e9e" stroke-width="2" marker-end="url(#arrow)"/>
-<rect x="34" y="342" width="992" height="57" rx="10" fill="#fff3dc" stroke="none"/>
-<text x="50" y="366" font-size="16" fill="#8d5613" font-weight="750" text-anchor="start">Ring full</text>
-<text x="135" y="366" font-size="16" fill="#17263b" font-weight="400" text-anchor="start">Keep one sequenced command pending and pause TCP reads.</text>
-<text x="135" y="387" font-size="15" fill="#465b73" font-weight="400" text-anchor="start">Retry that command first when the receiver frees a slot.</text>
-<rect x="34" y="420" width="992" height="192" rx="10" fill="#ffffff" stroke="#cbd7e4"/>
-<text x="50" y="448" font-size="18" fill="#17263b" font-weight="700" text-anchor="start">How two TCP reads become two frames</text>
-<text x="50" y="474" font-size="15" fill="#465b73" font-weight="650" text-anchor="start">Read 1</text>
-<text x="50" y="520" font-size="15" fill="#465b73" font-weight="650" text-anchor="start">Read 2</text>
-<rect x="132" y="453" width="177" height="32" rx="6" fill="#e8f2ff" stroke="none"/>
-<text x="220.5" y="474" font-size="14" fill="#245e9e" font-weight="650" text-anchor="middle">Order A · first 30 B</text>
-<rect x="132" y="499" width="177" height="32" rx="6" fill="#e8f2ff" stroke="none"/>
-<text x="220.5" y="520" font-size="14" fill="#245e9e" font-weight="650" text-anchor="middle">Order A · final 18 B</text>
-<rect x="314" y="499" width="186" height="32" rx="6" fill="#e7f6ef" stroke="none"/>
-<text x="407.0" y="520" font-size="14" fill="#08715f" font-weight="650" text-anchor="middle">Order B · all 48 B</text>
-<path d="M 521 515 L 557 515" fill="none" stroke="#245e9e" stroke-width="2" marker-end="url(#arrow)"/>
-<text x="581" y="474" font-size="16" fill="#17263b" font-weight="400" text-anchor="start">Buffer 30 B and wait.</text>
-<text x="581" y="513" font-size="16" fill="#17263b" font-weight="400" text-anchor="start">30 + 18 = 48 B. Deliver Order A.</text>
-<text x="581" y="540" font-size="16" fill="#17263b" font-weight="400" text-anchor="start">48 B remain. Deliver Order B.</text>
-<text x="50" y="586" font-size="14" fill="#465b73" font-weight="400" text-anchor="start">Example after authentication on one connection. Byte blocks are schematic.</text>
-<text x="34" y="636" font-size="14" fill="#465b73" font-weight="400" text-anchor="start">At startup, the receiver hands the SHM descriptor to the gateway over a Unix control socket.</text>
+<rect x="1" y="1" width="1058" height="649" rx="18" fill="var(--canvas)" stroke="var(--outline)"/>
+<text x="34" y="51" font-size="29" fill="var(--text)" font-weight="750" text-anchor="start">Current SIMX gateway</text>
+<text x="34" y="79" font-size="17" fill="var(--detail)" font-weight="400" text-anchor="start">Multiple TCP sessions feed one shared-memory writer on the same host.</text>
+<rect x="34" y="108" width="176" height="218" rx="10" fill="var(--surface)" stroke="var(--outline)"/>
+<text x="50" y="136" font-size="18" fill="var(--text)" font-weight="700" text-anchor="start">TCP clients</text>
+<rect x="50" y="151" width="144" height="32" rx="6" fill="var(--blue-surface)" stroke="none"/>
+<text x="122.0" y="172" font-size="14" fill="var(--blue)" font-weight="650" text-anchor="middle">Client A</text>
+<rect x="50" y="194" width="144" height="32" rx="6" fill="var(--green-surface)" stroke="none"/>
+<text x="122.0" y="215" font-size="14" fill="var(--green)" font-weight="650" text-anchor="middle">Client B</text>
+<text x="50" y="253" font-size="15" fill="var(--detail)" font-weight="400" text-anchor="start">Persistent IPv4</text>
+<text x="50" y="275" font-size="15" fill="var(--detail)" font-weight="400" text-anchor="start">loopback sessions</text>
+<rect x="243" y="108" width="396" height="218" rx="10" fill="var(--surface)" stroke="var(--outline)"/>
+<text x="259" y="136" font-size="18" fill="var(--text)" font-weight="700" text-anchor="start">Gateway</text>
+<text x="259" y="157" font-size="16" fill="var(--text)" font-weight="600" text-anchor="start">1   Buffer TCP bytes per connection</text>
+<text x="259" y="183" font-size="16" fill="var(--text)" font-weight="600" text-anchor="start">2   Authenticate and send a 1-byte reply</text>
+<text x="259" y="209" font-size="16" fill="var(--text)" font-weight="600" text-anchor="start">3   Timestamp and validate complete frames</text>
+<text x="259" y="235" font-size="16" fill="var(--text)" font-weight="600" text-anchor="start">4   Stamp participant and ingress sequence</text>
+<text x="259" y="271" font-size="15" fill="var(--detail)" font-weight="400" text-anchor="start">Rotate the starting connection each pass.</text>
+<text x="259" y="294" font-size="15" fill="var(--detail)" font-weight="400" text-anchor="start">Process up to 8 frames per client on each pass.</text>
+<rect x="672" y="108" width="164" height="218" rx="10" fill="var(--surface)" stroke="var(--outline)"/>
+<text x="688" y="136" font-size="18" fill="var(--text)" font-weight="700" text-anchor="start">SHM ring</text>
+<text x="688" y="165" font-size="17" fill="var(--text)" font-weight="650" text-anchor="start">1,024 slots</text>
+<text x="688" y="191" font-size="15" fill="var(--detail)" font-weight="400" text-anchor="start">64 B per command</text>
+<text x="688" y="219" font-size="15" fill="var(--detail)" font-weight="400" text-anchor="start">One writer</text>
+<text x="688" y="242" font-size="15" fill="var(--detail)" font-weight="400" text-anchor="start">One reader</text>
+<rect x="869" y="108" width="157" height="218" rx="10" fill="var(--surface)" stroke="var(--outline)"/>
+<text x="885" y="136" font-size="18" fill="var(--text)" font-weight="700" text-anchor="start">Demo receiver</text>
+<text x="885" y="165" font-size="15" fill="var(--detail)" font-weight="400" text-anchor="start">Polls the ring</text>
+<text x="885" y="190" font-size="15" fill="var(--detail)" font-weight="400" text-anchor="start">Reads in FIFO</text>
+<text x="885" y="215" font-size="15" fill="var(--detail)" font-weight="400" text-anchor="start">Prints commands</text>
+<path d="M 213 210 L 239 210" fill="none" stroke="var(--blue)" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 642 210 L 668 210" fill="none" stroke="var(--blue)" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M 839 210 L 865 210" fill="none" stroke="var(--blue)" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="34" y="342" width="992" height="57" rx="10" fill="var(--orange-surface)" stroke="none"/>
+<text x="50" y="366" font-size="16" fill="var(--orange)" font-weight="750" text-anchor="start">Ring full</text>
+<text x="135" y="366" font-size="16" fill="var(--text)" font-weight="400" text-anchor="start">Keep one sequenced command pending and pause TCP reads.</text>
+<text x="135" y="387" font-size="15" fill="var(--detail)" font-weight="400" text-anchor="start">Retry that command first when the receiver frees a slot.</text>
+<rect x="34" y="420" width="992" height="192" rx="10" fill="var(--surface)" stroke="var(--outline)"/>
+<text x="50" y="448" font-size="18" fill="var(--text)" font-weight="700" text-anchor="start">How two TCP reads become two frames</text>
+<text x="50" y="474" font-size="15" fill="var(--detail)" font-weight="650" text-anchor="start">Read 1</text>
+<text x="50" y="520" font-size="15" fill="var(--detail)" font-weight="650" text-anchor="start">Read 2</text>
+<rect x="132" y="453" width="177" height="32" rx="6" fill="var(--blue-surface)" stroke="none"/>
+<text x="220.5" y="474" font-size="14" fill="var(--blue)" font-weight="650" text-anchor="middle">Order A · first 30 B</text>
+<rect x="132" y="499" width="177" height="32" rx="6" fill="var(--blue-surface)" stroke="none"/>
+<text x="220.5" y="520" font-size="14" fill="var(--blue)" font-weight="650" text-anchor="middle">Order A · final 18 B</text>
+<rect x="314" y="499" width="186" height="32" rx="6" fill="var(--green-surface)" stroke="none"/>
+<text x="407.0" y="520" font-size="14" fill="var(--green)" font-weight="650" text-anchor="middle">Order B · all 48 B</text>
+<path d="M 521 515 L 557 515" fill="none" stroke="var(--blue)" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="581" y="474" font-size="16" fill="var(--text)" font-weight="400" text-anchor="start">Buffer 30 B and wait.</text>
+<text x="581" y="513" font-size="16" fill="var(--text)" font-weight="400" text-anchor="start">30 + 18 = 48 B. Deliver Order A.</text>
+<text x="581" y="540" font-size="16" fill="var(--text)" font-weight="400" text-anchor="start">48 B remain. Deliver Order B.</text>
+<text x="50" y="586" font-size="14" fill="var(--detail)" font-weight="400" text-anchor="start">Example after authentication on one connection. Byte blocks are schematic.</text>
+<text x="34" y="636" font-size="14" fill="var(--detail)" font-weight="400" text-anchor="start">At startup, the receiver hands the SHM descriptor to the gateway over a Unix control socket.</text>
 </g>
 </svg>

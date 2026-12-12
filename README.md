@@ -70,7 +70,10 @@ SIMX is being developed around several goals:
 
 ---
 ## Current Status
-The project is currently focused on the ****exchange and matching-engine layer****.
+SIMX runs a single-partition exchange with a TCP order gateway, a matching
+worker, and a separate public market-data distributor. The services currently
+use loopback TCP and shared memory on one host. See the
+[single-partition architecture](docs/architecture.md).
 
 The matching engine currently supports:
 
@@ -562,7 +565,7 @@ The goal is to capture the market mechanics that materially affect agent behavio
 
 ---
 
-## Planned Roadmap
+## Roadmap
 
 ### Matching Engine
 
@@ -580,27 +583,41 @@ The goal is to capture the market mechanics that materially affect agent behavio
 - [x] Active price tracking
 - [x] Large-book simulation
 - [x] Performance benchmarking
+- [x] Active-book warmup and live-order index reservation
+- [x] Reusable trade results and pooled order-book and index nodes
+- [x] Opening LTP load and closing snapshot publication
 
 ### Exchange
 
-- [ ] Exchange event model
-- [ ] Order validation
+The completed transport and feed items below cover one matching partition.
+The [quickstart](docs/quickstart.md) runs the full path locally.
+
+- [x] Live exchange event types for order commands, private results, trades, and quotes
+- [x] Order validation for wire format, instrument, order fields, and cancel/replace ownership
+- [x] Authenticated multi-client TCP gateway and C++ order client
+- [x] Separate shared-memory rings for orders, private results, and public events
+- [x] Private replies routed to the originating TCP session
+- [x] Sequenced public TCP trade and quote feed with quote snapshot recovery
+- [x] End-to-end single-partition tests and [loopback benchmarks](docs/performance.md#full-single-partition-loopback-benchmark)
+- [ ] Paced multi-instrument benchmark through the TCP services
+- [ ] Instrument routing to multiple matching workers with partition-local feed sequences
+- [ ] Remote vendor connectivity for orders and market data
 - [ ] Account state
 - [ ] Position management
 - [ ] Fees
 - [ ] Risk checks
-- [ ] Market participant abstraction
-- [ ] Event/replay system
+- [ ] Market participant abstraction for simulation and agents
+- [ ] Durable event log and replay, including missed trades
 
 ### Market Simulation
 
-- [ ] More realistic order-flow generation
-- [ ] Order lifetime modelling
-- [ ] Dynamic market regimes
-- [ ] Market-maker behaviour
-- [ ] Noise traders
-- [ ] External/background flow
-- [ ] Multi-symbol simulation
+- [x] Synthetic order flow with passive and aggressive orders, cancels, and replaces
+- [x] Order lifetime modelling through age-aware cancellation
+- [x] Dynamic volatility regimes and symbol-specific arrival rates
+- [x] Multi-symbol simulation across eight order books in [SIM4](sims/sim4.cpp)
+- [ ] Explicit market-maker participants and strategies
+- [ ] Noise-trader participants
+- [ ] Independent external/background flow sources that submit through the gateway
 
 ### RL Environment
 
@@ -675,7 +692,9 @@ Trade
 ↓
 Market State
 ```
-Once the exchange mechanics are stable and sufficiently performant, the next major layer is the participant/agent interface.
+The near-term focus is measuring paced multi-instrument traffic through the
+single partition, then routing instruments across matching workers. The
+participant and agent interface follows the exchange work.
 
 The eventual target is:
 
@@ -711,4 +730,6 @@ SIMX is currently in active development.
 
 The matching-engine layer is functional and has been benchmarked at the 10M-operation scale, including multi-instrument market simulations.
 
-The next stage is to build the exchange and agent interfaces around the matching engine, eventually turning SIMX into a multi-agent trading environment where autonomous strategies compete within the same simulated market.
+The local single-partition exchange, C++ order client, and public feed are
+available now. The [roadmap](#roadmap) tracks the remaining exchange,
+simulation, and agent work.

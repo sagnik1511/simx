@@ -1,6 +1,6 @@
 """Validate partition discovery, native fills and private account REST end to end."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -13,23 +13,23 @@ import unittest
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-import psycopg
-
 from market_data import receive
 from matching_gateway import frame, login, tcp_result
 
+from services.history import REFDATA, connect, history_schema
 
-def reserve_ports(count):
+
+def reserve_ports(count: int) -> list[int]:
+    """Find distinct available loopback ports for the test services."""
     with ExitStack() as sockets:
-        ports = []
-        for _ in range(count):
-            reservation = sockets.enter_context(socket.socket())
+        reservations = [sockets.enter_context(socket.socket()) for _ in range(count)]
+        for reservation in reservations:
             reservation.bind(("127.0.0.1", 0))
-            ports.append(reservation.getsockname()[1])
-        return ports
+        return [reservation.getsockname()[1] for reservation in reservations]
 
 
 def wait_for(check, description):
+    """Poll a service condition until it succeeds or the test deadline expires."""
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         if check():
@@ -39,6 +39,7 @@ def wait_for(check, description):
 
 
 def stop(process):
+    """Terminate a test process and wait for it to exit."""
     if process.poll() is None:
         process.terminate()
         try:
@@ -49,8 +50,26 @@ def stop(process):
     return process.returncode
 
 
+def _rest_command(port):
+    options = ["--factory", "--port", str(port), "--no-access-log", "--log-level", "warning"]
+    return [sys.executable, "-m", "uvicorn", "services.rest:create_app", *options]
+
+
+@contextmanager
+def _test_process(command, env):
+    with subprocess.Popen(command, env=env) as process:
+        try:
+            yield process
+        finally:
+            stop(process)
+
+
 class ServicesTest(unittest.TestCase):
-    def test_partitions_and_accounts(self):
+    """Run configured partitions, PostgreSQL, and REST together."""
+
+    # Keep session setup, assertions, and shutdown in one ordered fixture.
+    def test_partitions_and_accounts(self):  # pylint: disable=too-many-locals,too-many-statements
+        """Verify fills, account isolation and replay across runtime directories."""
         order_a, feed_a, order_b, feed_b, rest = reserve_ports(5)
         alice, bob = b"a" * 32, b"b" * 32
         date = "20261212"
@@ -63,18 +82,34 @@ class ServicesTest(unittest.TestCase):
             ltp.mkdir(parents=True)
             (ltp / "ltp_seed.csv").write_text("symbol,price\nALPHA,85\n")
             config = directory / "partitions.json"
-            config.write_text(json.dumps({
-                "trading_date": date, "runtime_dir": "runtime", "credentials_file": "credentials",
-                "partitions": [
-                    {"partition_id": 3, "order_port": order_a, "feed_port": feed_a, "symbols": ["ALPHA"]},
-                    {"partition_id": 8, "order_port": order_b, "feed_port": feed_b, "symbols": ["GAMMA"]},
-                ],
-            }))
+            config.write_text(
+                json.dumps(
+                    {
+                        "trading_date": date,
+                        "runtime_dir": "runtime",
+                        "credentials_file": "credentials",
+                        "partitions": [
+                            {
+                                "partition_id": 3,
+                                "order_port": order_a,
+                                "feed_port": feed_a,
+                                "symbols": ["ALPHA"],
+                            },
+                            {
+                                "partition_id": 8,
+                                "order_port": order_b,
+                                "feed_port": feed_b,
+                                "symbols": ["GAMMA"],
+                            },
+                        ],
+                    }
+                )
+            )
             env = {**os.environ, "SIMX_CONFIG": str(config)}
 
-            def get(path, token=None):
+            def get(path, token=None, port=rest):
                 headers = {"Authorization": f"Bearer {token.hex()}"} if token else {}
-                request = Request(f"http://127.0.0.1:{rest}/v1/{path}", headers=headers)
+                request = Request(f"http://127.0.0.1:{port}/v1/{path}", headers=headers)
                 try:
                     with urlopen(request, timeout=2) as reply:
                         return reply.status, json.load(reply)
@@ -83,52 +118,106 @@ class ServicesTest(unittest.TestCase):
                 except URLError:
                     return 0, {}
 
+            subprocess.run(
+                [sys.executable, "-m", "services.history", "--init", config],
+                env=env,
+                check=True,
+            )
             with ExitStack() as cleanup:
-                history = subprocess.Popen([sys.executable, "-m", "services.history", str(config)], env=env)
-                cleanup.callback(stop, history)
-                api = subprocess.Popen([
-                    sys.executable, "-m", "uvicorn", "services.rest:create_app", "--factory",
-                    "--port", str(rest), "--no-access-log", "--log-level", "warning",
-                ], env=env)
-                cleanup.callback(stop, api)
+                history = cleanup.enter_context(
+                    _test_process([sys.executable, "-m", "services.history", str(config)], env=env)
+                )
+                cleanup.enter_context(_test_process(_rest_command(rest), env))
                 wait_for(lambda: bool(get("partitions")[1]), "PostgreSQL contract routing")
                 alpha = get("contracts/ALPHA")[1]
                 self.assertEqual(alpha["session_state"], "unavailable")
-                self.assertEqual(alpha["partition"], {
-                    "partition_id": 3, "order_port": order_a, "feed_port": feed_a,
-                })
+                self.assertEqual(
+                    alpha["partition"],
+                    {
+                        "partition_id": 3,
+                        "order_port": order_a,
+                        "feed_port": feed_a,
+                    },
+                )
                 self.assertEqual(get("accounts/me")[0], 401)
                 self.assertEqual(get("accounts/me", b"x" * 32)[0], 401)
                 self.assertEqual(get("accounts/me", alice)[0], 503)
 
-                launcher = subprocess.Popen([sys.executable, "-m", "services.run_partitions", str(config)], env=env)
-                cleanup.callback(stop, launcher)
+                launcher = cleanup.enter_context(
+                    _test_process(
+                        [sys.executable, "-m", "services.run_partitions", str(config)], env=env
+                    )
+                )
                 wait_for(lambda: get("accounts/me", alice)[0] == 200, "both workers")
                 self.assertEqual(get("contracts/alpha")[1]["ltp"], 85)
                 self.assertEqual(get("contracts/GAMMA")[1]["ltp"], 0)
                 self.assertEqual(get("contracts/BETA")[0], 404)
                 self.assertEqual(get("accounts/me", alice)[1]["positions"], [])
 
-                def fill(order_port, feed_port, instrument, wrong_instrument, price, quantity, self_trade=False):
+                # The expected order and feed fields stay named in the fixture.
+                def fill(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+                    order_port,
+                    feed_port,
+                    instrument,
+                    wrong_instrument,
+                    price,
+                    quantity,
+                    *,
+                    self_trade=False,
+                ):
                     with socket.create_connection(("127.0.0.1", feed_port), timeout=3) as feed:
                         self.assertEqual(receive(feed), (3, (0,)))
                         kind, quote = receive(feed)
                         self.assertEqual((kind, quote[2]), (4, instrument))
                         self.assertEqual(receive(feed), (5, (0,)))
-                        with login(order_port, 10, alice) as buyer, login(order_port, 20, bob) as seller:
-                            buyer.sendall(frame(10, 1, 1, instrument=wrong_instrument, side=1,
-                                                kind=1, price=price, quantity=1))
+                        with (
+                            login(order_port, 10, alice) as buyer,
+                            login(order_port, 20, bob) as seller,
+                        ):
+                            buyer.sendall(
+                                frame(
+                                    10,
+                                    1,
+                                    1,
+                                    instrument=wrong_instrument,
+                                    side=1,
+                                    kind=1,
+                                    price=price,
+                                    quantity=1,
+                                )
+                            )
                             self.assertEqual(tcp_result(buyer, 10)[5], 5)
                             maker, maker_id = (buyer, 10) if self_trade else (seller, 20)
-                            maker.sendall(frame(maker_id, 2, 1, instrument=instrument, side=2,
-                                                kind=1, price=price, quantity=quantity))
+                            maker.sendall(
+                                frame(
+                                    maker_id,
+                                    2,
+                                    1,
+                                    instrument=instrument,
+                                    side=2,
+                                    kind=1,
+                                    price=price,
+                                    quantity=quantity,
+                                )
+                            )
                             self.assertEqual(tcp_result(maker, maker_id)[5], 1)
-                            buyer.sendall(frame(10, 3, 1, instrument=instrument, side=1,
-                                                kind=2, quantity=quantity))
+                            buyer.sendall(
+                                frame(
+                                    10,
+                                    3,
+                                    1,
+                                    instrument=instrument,
+                                    side=1,
+                                    kind=2,
+                                    quantity=quantity,
+                                )
+                            )
                             self.assertEqual(tcp_result(buyer, 10)[7], quantity)
                         self.assertEqual(receive(feed)[0], 2)  # Resting quote.
                         kind, trade = receive(feed)
-                        self.assertEqual((kind, trade[0], *trade[2:]), (1, 2, instrument, price, quantity))
+                        self.assertEqual(
+                            (kind, trade[0], *trade[2:]), (1, 2, instrument, price, quantity)
+                        )
 
                 fill(order_a, feed_a, 0, 2, 100, 4)
                 fill(order_b, feed_b, 2, 0, 120, 3, self_trade=True)
@@ -140,32 +229,55 @@ class ServicesTest(unittest.TestCase):
                     buyer.sendall(frame(10, 6, 3, order=resting_bid, price=105, quantity=2))
                     self.assertEqual(tcp_result(buyer, 10)[7], 2)
 
-                wait_for(lambda: all(get(f"contracts/{symbol}")[1].get("ltp") == price
-                                     for symbol, price in (("ALPHA", 105), ("GAMMA", 120))),
-                         "history ingestion across both partitions")
+                wait_for(
+                    lambda: all(
+                        get(f"contracts/{symbol}")[1].get("ltp") == price
+                        for symbol, price in (("ALPHA", 105), ("GAMMA", 120))
+                    ),
+                    "history ingestion across both partitions",
+                )
                 contracts = {value["symbol"]: value for value in get("contracts")[1]}
                 routes = {value["partition_id"]: value for value in get("partitions")[1]}
                 for value in contracts.values():
                     route = routes[value["partition_id"]]
-                    self.assertEqual(value["partition"], {
-                        key: route[key] for key in ("partition_id", "order_port", "feed_port")
-                    })
-                    self.assertEqual(get(f'contracts/{value["symbol"]}')[1], value)
-                self.assertEqual([(contracts[s]["partition_id"], contracts[s]["ltp"],
-                                   contracts[s]["traded_quantity"], contracts[s]["ttv"])
-                                  for s in ("ALPHA", "GAMMA")], [(3, 105, 6, 610), (8, 120, 3, 360)])
+                    self.assertEqual(
+                        value["partition"],
+                        {key: route[key] for key in ("partition_id", "order_port", "feed_port")},
+                    )
+                    self.assertEqual(get(f"contracts/{value['symbol']}")[1], value)
+                self.assertEqual(
+                    [
+                        (
+                            contracts[s]["partition_id"],
+                            contracts[s]["ltp"],
+                            contracts[s]["traded_quantity"],
+                            contracts[s]["ttv"],
+                        )
+                        for s in ("ALPHA", "GAMMA")
+                    ],
+                    [(3, 105, 6, 610), (8, 120, 3, 360)],
+                )
                 alice_account = get("accounts/me", alice)[1]
                 bob_account = get("accounts/me", bob)[1]
                 self.assertEqual(alice_account["participant_id"], 10)
-                self.assertEqual([(p["symbol"], p["bought_quantity"], p["sold_quantity"], p["net_quantity"])
-                                  for p in alice_account["positions"]], [("ALPHA", 6, 0, 6), ("GAMMA", 3, 3, 0)])
-                self.assertEqual([(p["symbol"], p["net_quantity"]) for p in bob_account["positions"]],
-                                 [("ALPHA", -6)])
+                self.assertEqual(
+                    [
+                        (p["symbol"], p["bought_quantity"], p["sold_quantity"], p["net_quantity"])
+                        for p in alice_account["positions"]
+                    ],
+                    [("ALPHA", 6, 0, 6), ("GAMMA", 3, 3, 0)],
+                )
+                self.assertEqual(
+                    [(p["symbol"], p["net_quantity"]) for p in bob_account["positions"]],
+                    [("ALPHA", -6)],
+                )
 
                 history_date = "trading_date=2026-12-12"
                 trade_query = f"history/trades?symbol=ALPHA&{history_date}"
                 trades = get(trade_query)[1]
-                self.assertEqual([(row["price_ticks"], row["quantity"]) for row in trades], [(100, 4), (105, 2)])
+                self.assertEqual(
+                    [(row["price_ticks"], row["quantity"]) for row in trades], [(100, 4), (105, 2)]
+                )
                 self.assertTrue(all("participant_id" not in row for row in trades))
                 self.assertGreater(len(get(f"history/quotes?symbol=ALPHA&{history_date}")[1]), 0)
                 self.assertEqual(get(f"history/contracts/ALPHA?{history_date}")[1]["ttv"], 610)
@@ -174,25 +286,95 @@ class ServicesTest(unittest.TestCase):
                 bob_orders = get(order_query, bob)[1]
                 self.assertEqual(len(bob_orders), 2)
                 self.assertTrue(all(row["participant_id"] == 20 for row in bob_orders))
-                self.assertEqual(len(get(f"history/accounts/me/executions?{history_date}", alice)[1]), 4)
+                self.assertEqual(
+                    len(get(f"history/accounts/me/executions?{history_date}", alice)[1]), 4
+                )
 
                 self.assertEqual(stop(launcher), 0)
-                wait_for(lambda: all(get(f"contracts/{symbol}")[1].get("session_state") == "closed"
-                                     for symbol in ("ALPHA", "GAMMA")), "persisted session close")
+                wait_for(
+                    lambda: all(
+                        get(f"contracts/{symbol}")[1].get("session_state") == "closed"
+                        for symbol in ("ALPHA", "GAMMA")
+                    ),
+                    "persisted session close",
+                )
                 self.assertEqual(stop(history), 0)
                 # Simulate a crash after downstream commits but before a checkpoint.
                 # The test runner provisions a throwaway cluster for this replay.
-                with psycopg.connect(env["SIMX_HISTORY_DSN"], dbname="simx_refdata") as connection:
-                    connection.execute("UPDATE journal_checkpoints SET record_count=0 WHERE trading_date=%s",
-                                       ("2026-12-12",))
-                subprocess.run([sys.executable, "-m", "services.history", str(config), "--once"],
-                               env=env, check=True)
+                with connect(
+                    env["SIMX_HISTORY_DSN"], REFDATA, history_schema(directory / "runtime")
+                ) as connection:
+                    connection.execute(
+                        "UPDATE journal_checkpoints SET record_count=0 WHERE trading_date=%s",
+                        ("2026-12-12",),
+                    )
+                subprocess.run(
+                    [sys.executable, "-m", "services.history", str(config), "--once"],
+                    env=env,
+                    check=True,
+                )
                 self.assertEqual(get(trade_query)[1], trades)
                 self.assertEqual(get("contracts/ALPHA")[1]["ttv"], 610)
                 self.assertEqual(get("accounts/me", bob)[1]["positions"][0]["net_quantity"], -6)
                 for symbol, partition in (("ALPHA", 3), ("GAMMA", 8)):
                     self.assertEqual(get(f"contracts/{symbol}")[1]["session_state"], "closed")
-                    self.assertTrue((directory / f"runtime/{partition}/ltp/ltp_latest.csv").is_symlink())
+                    self.assertTrue(
+                        (directory / f"runtime/{partition}/ltp/ltp_latest.csv").is_symlink()
+                    )
+
+                # A fresh runtime on the same database reuses the original date and partition.
+                fresh_ltp = directory / "fresh/3/ltp"
+                fresh_ltp.mkdir(parents=True)
+                (fresh_ltp / "ltp_seed.csv").write_text("symbol,price\nALPHA,200\n")
+                fresh_config = directory / "fresh.json"
+                settings = json.loads(config.read_text())
+                settings["runtime_dir"] = "fresh"
+                settings["partitions"] = settings["partitions"][:1]
+                fresh_config.write_text(json.dumps(settings))
+                fresh_env = {**env, "SIMX_CONFIG": str(fresh_config)}
+                history_command = [sys.executable, "-m", "services.history"]
+                subprocess.run(
+                    [*history_command, "--init", fresh_config], env=fresh_env, check=True
+                )
+                fresh_worker = cleanup.enter_context(
+                    _test_process(
+                        [sys.executable, "-m", "services.run_partitions", fresh_config],
+                        env=fresh_env,
+                    )
+                )
+                # The earlier API still serves the original runtime while a second API reads fresh.
+                (fresh_rest,) = reserve_ports(1)
+                cleanup.enter_context(_test_process(_rest_command(fresh_rest), fresh_env))
+                fresh_history = cleanup.enter_context(
+                    _test_process([*history_command, fresh_config], env=fresh_env)
+                )
+                wait_for(
+                    lambda: get("contracts/ALPHA", port=fresh_rest)[1].get("ltp") == 200,
+                    "isolated opening price for a reused date and partition",
+                )
+                fill(order_a, feed_a, 0, 2, 201, 2)
+                self.assertEqual(stop(fresh_worker), 0)
+                wait_for(
+                    lambda: (
+                        get("contracts/ALPHA", port=fresh_rest)[1].get("session_state") == "closed"
+                    ),
+                    "isolated clean close",
+                )
+                self.assertEqual(stop(fresh_history), 0)
+                subprocess.run(
+                    [*history_command, "--once", fresh_config], env=fresh_env, check=True
+                )
+                fresh_trades = get(trade_query, port=fresh_rest)[1]
+                self.assertEqual(
+                    [(row["price_ticks"], row["quantity"]) for row in fresh_trades], [(201, 2)]
+                )
+                self.assertEqual(get("contracts/ALPHA", port=fresh_rest)[1]["ttv"], 402)
+                self.assertEqual(
+                    get("accounts/me", alice, port=fresh_rest)[1]["positions"][0]["net_quantity"],
+                    2,
+                )
+                self.assertEqual(get(trade_query)[1], trades)
+                self.assertEqual(get("contracts/ALPHA")[1]["ttv"], 610)
 
 
 if __name__ == "__main__":

@@ -12,11 +12,13 @@ import tempfile
 
 
 def expect(condition, message):
+    """Fail the integration scenario with a description of the unmet expectation."""
     if not condition:
         raise AssertionError(message)
 
 
 def read_line(process):
+    """Read a service startup or response line within the socket-test deadline."""
     ready, _, _ = select.select([process.stdout], [], [], 5)
     expect(bool(ready), f"Timed out waiting for {process.args[0]}")
     line = process.stdout.readline()
@@ -24,19 +26,46 @@ def read_line(process):
     return line
 
 
-def frame(participant, request, action, *, instrument=0, order=0, side=0, kind=0, price=0, quantity=0):
-    return struct.pack("!BBBBIH6xQQQQ", 1, action, side, kind, participant,
-                       instrument, request, order, price, quantity)
+# The wire fields stay explicit at every call site.
+def frame(  # pylint: disable=too-many-arguments
+    participant, request, action, *, instrument=0, order=0, side=0, kind=0, price=0, quantity=0
+):
+    """Encode a client command for the fixed-length TCP order protocol."""
+    return struct.pack(
+        "!BBBBIH6xQQQQ",
+        1,
+        action,
+        side,
+        kind,
+        participant,
+        instrument,
+        request,
+        order,
+        price,
+        quantity,
+    )
 
 
 def login(port, participant, token):
+    """Connect and wait for the gateway to acknowledge participant authentication."""
     client = socket.create_connection(("127.0.0.1", port), timeout=5)
     client.sendall(struct.pack("!B3xI8x32s", 1, participant, token))
     expect(client.recv(1) == b"\x01", f"Login failed for {participant}")
     return client
 
 
-def run(bin_dir, directory, private_tcp=False):
+def kill_children(children):
+    """Kill surviving test services and close their output pipes."""
+    for process in reversed(children):
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=5)
+        process.stdout.close()
+
+
+# Assertions follow one session in wire order and share its clients.
+def run(bin_dir, directory, private_tcp=False):  # pylint: disable=too-many-locals,too-many-statements
+    """Exercise matching, private result routing, public events, and closing prices."""
     orders = directory / "orders"
     responses = directory / "responses"
     public_path = directory / "market"
@@ -51,11 +80,13 @@ def run(bin_dir, directory, private_tcp=False):
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
 
+    # The scenario closes these services in protocol order before final cleanup.
     children = []
 
     def start(program, *args):
-        process = subprocess.Popen([bin_dir / program, *map(str, args)],
-                                   stdout=subprocess.PIPE, bufsize=0)
+        process = subprocess.Popen(  # pylint: disable=consider-using-with
+            [bin_dir / program, *map(str, args)], stdout=subprocess.PIPE, bufsize=0
+        )
         children.append(process)
         return process
 
@@ -71,15 +102,28 @@ def run(bin_dir, directory, private_tcp=False):
 
         sequence = 0
 
-        def result(participant, request, action, order, status, reason, filled, working, instrument=0):
+        # Each expected response field is explicit in the wire test.
+        def result(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+            participant, request, action, order, status, reason, filled, working, instrument=0
+        ):
             nonlocal sequence
             sequence += 1
             if private_tcp:
                 row = tcp_result(alice if participant == 10 else bob, participant)
             else:
                 row = list(map(int, read_line(consumer).split()))
-            expected = [sequence, participant, request, action, order, status, reason,
-                        filled, working, instrument]
+            expected = [
+                sequence,
+                participant,
+                request,
+                action,
+                order,
+                status,
+                reason,
+                filled,
+                working,
+                instrument,
+            ]
             expect(row[:-1] == expected and row[-1] > 0, f"Expected {expected}, got {row}")
 
         with login(port, 10, token_a) as alice, login(port, 20, token_b) as bob:
@@ -126,8 +170,10 @@ def run(bin_dir, directory, private_tcp=False):
                     second_alice.sendall(frame(10, 888, 2, order=901))
                     for client, order in ((second_alice, 901), (alice, 900)):
                         reply = tcp_result(client, 10)
-                        expect(reply[2:9] == [888, 2, order, 5, 2, 0, 0],
-                               "Private result reaches only its originating session")
+                        expect(
+                            reply[2:9] == [888, 2, order, 5, 2, 0, 0],
+                            "Private result reaches only its originating session",
+                        )
                     sequence += 2
 
                 expected_market = [
@@ -147,8 +193,10 @@ def run(bin_dir, directory, private_tcp=False):
                 ]
                 for index, event in enumerate(expected_market, 1):
                     feed = tuple(map(int, read_line(public_reader).split()))
-                    expect(feed[:-1] == (index, *event) and feed[-1] > 0,
-                           f"Unexpected public record {feed}")
+                    expect(
+                        feed[:-1] == (index, *event) and feed[-1] > 0,
+                        f"Unexpected public record {feed}",
+                    )
 
             # The SHM diagnostic path also exercises multiple ring wraps.
             step = 64 if private_tcp else 4096
@@ -158,13 +206,15 @@ def run(bin_dir, directory, private_tcp=False):
                 for request in request_ids:
                     result(10, request, 2, 1, 5, 2, 0, 0)
             if private_tcp:
-                expect(not select.select([public_reader.stdout], [], [], 0)[0],
-                       "Private rejects produce no public records")
-                alice.sendall(frame(10, 5100, 1, instrument=2, side=1, kind=1, price=90,
-                                    quantity=2))
+                expect(
+                    not select.select([public_reader.stdout], [], [], 0)[0],
+                    "Private rejects produce no public records",
+                )
+                alice.sendall(
+                    frame(10, 5100, 1, instrument=2, side=1, kind=1, price=90, quantity=2)
+                )
                 result(10, 5100, 1, 7, 1, 0, 0, 2, instrument=2)
-                bob.sendall(frame(20, 5100, 1, instrument=2, side=1, kind=1, price=90,
-                                  quantity=3))
+                bob.sendall(frame(20, 5100, 1, instrument=2, side=1, kind=1, price=90, quantity=3))
                 result(20, 5100, 1, 8, 1, 0, 0, 3, instrument=2)
                 quote = list(map(int, read_line(public_reader).split()))
                 expect(quote[:7] == [14, 2, 2, 90, 2, 0, 0], "First bid sets the quote")
@@ -177,22 +227,36 @@ def run(bin_dir, directory, private_tcp=False):
                 expect(os.WIFSTOPPED(stopped), "Public consumer stopped")
                 for request in range(6000, 7040, 16):
                     batch = range(request, request + 16)
-                    alice.sendall(b"".join(
-                        frame(10, i, 3, instrument=2, order=7,
-                              price=89 if i % 2 == 0 else 90, quantity=2) for i in batch
-                    ))
+                    alice.sendall(
+                        b"".join(
+                            frame(
+                                10,
+                                i,
+                                3,
+                                instrument=2,
+                                order=7,
+                                price=89 if i % 2 == 0 else 90,
+                                quantity=2,
+                            )
+                            for i in batch
+                        )
+                    )
                     for i in batch:
                         result(10, i, 3, 7, 1, 0, 0, 2, instrument=2)
                 public_reader.send_signal(signal.SIGCONT)
                 for seq in range(16, 1040):
                     feed = list(map(int, read_line(public_reader).split()))
-                    expect(feed[0] == seq and feed[1:3] == [2, 2],
-                           "Public reader gets the retained quote records in order")
+                    expect(
+                        feed[0] == seq and feed[1:3] == [2, 2],
+                        "Public reader gets the retained quote records in order",
+                    )
                 alice.sendall(frame(10, 7040, 2, instrument=2, order=7))
                 result(10, 7040, 2, 7, 4, 0, 0, 0, instrument=2)
                 quote = list(map(int, read_line(public_reader).split()))
-                expect(quote[:7] == [1056, 2, 2, 90, 3, 0, 0],
-                       "Feed sequence exposes the gap while private results continue")
+                expect(
+                    quote[:7] == [1056, 2, 2, 90, 3, 0, 0],
+                    "Feed sequence exposes the gap while private results continue",
+                )
 
         gateway.terminate()
         gateway.wait(timeout=5)
@@ -202,33 +266,42 @@ def run(bin_dir, directory, private_tcp=False):
         latest = ltp / "ltp_latest.csv"
         expect(latest.readlink() == Path("20261212.csv"), "Closing LTP link published")
         snapshot = latest.read_text()
-        expect("ALPHA,101\n" in snapshot and "BETA,100\n" in snapshot,
-               "Closing LTP records the last execution per instrument")
+        expect(
+            "ALPHA,101\n" in snapshot and "BETA,100\n" in snapshot,
+            "Closing LTP records the last execution per instrument",
+        )
     finally:
-        for process in reversed(children):
-            if process.poll() is None:
-                process.kill()
-            process.wait(timeout=5)
-            process.stdout.close()
+        kill_children(children)
 
 
 def tcp_result(client, participant):
-    size = 54
-    frame = bytearray()
-    while len(frame) < size:
-        chunk = client.recv(size - len(frame))
+    """Read and decode one private order result."""
+    payload = bytearray()
+    while len(payload) < 54:
+        chunk = client.recv(54 - len(payload))
         expect(bool(chunk), "Session closed before its order result")
-        frame.extend(chunk)
+        payload.extend(chunk)
     kind, action, status, reason, instrument, request, order, seq, filled, working, timestamp = (
-        struct.unpack("!BBBBH6Q", frame)
+        struct.unpack("!BBBBH6Q", payload)
     )
     expect(kind == 3, "Order result uses its one-byte response type")
-    return [seq, participant, request, action, order, status, reason, filled, working,
-            instrument, timestamp]
+    return [
+        seq,
+        participant,
+        request,
+        action,
+        order,
+        status,
+        reason,
+        filled,
+        working,
+        instrument,
+        timestamp,
+    ]
 
 
 if __name__ == "__main__":
-    for private_tcp in (False, True):
+    for use_private_tcp in (False, True):
         with tempfile.TemporaryDirectory(dir="/tmp") as temporary:
-            run(Path(sys.argv[1]).resolve(), Path(temporary), private_tcp=private_tcp)
+            run(Path(sys.argv[1]).resolve(), Path(temporary), private_tcp=use_private_tcp)
     print("Matching, SHM results, private TCP routing and public market data passed")

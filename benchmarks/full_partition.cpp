@@ -228,9 +228,9 @@ void printStats(const char *name, Runs &runs) {
 } // namespace
 
 int main(int argc, char **argv) try {
-  require(argc == 6 || argc == 8,
+  require(argc == 6 || argc == 8 || argc == 9,
           "Usage: full_partition ORDER_PORT PUBLIC_PORT SENDERS ORDERS_PER_SENDER SUBSCRIBERS "
-          "[INSTRUMENT REPLY_SAMPLES_FILE]");
+          "[INSTRUMENT REPLY_SAMPLES_FILE [PARTICIPANT_OFFSET]]");
   const auto orderPort = static_cast<std::uint16_t>(number(argv[1], 65535));
   const auto publicPort = static_cast<std::uint16_t>(number(argv[2], 65535));
   const auto senders = number(argv[3], 64);
@@ -238,8 +238,10 @@ int main(int argc, char **argv) try {
   const auto count = senders * perSender;
   const auto subscriberCount = number(argv[5], 8);
   const auto instrument = static_cast<std::uint16_t>(
-      argc == 8 ? number(argv[6], INSTRUMENT_REGISTRY_SIZE - 1, 0) : 0);
-  const auto snapshotQuotes = argc == 8 ? 1 : INSTRUMENT_REGISTRY_SIZE;
+      argc >= 8 ? number(argv[6], INSTRUMENT_REGISTRY_SIZE - 1, 0) : 0);
+  const auto snapshotQuotes = argc >= 8 ? 1 : INSTRUMENT_REGISTRY_SIZE;
+  const bool includeReplyEpochs = argc == 9;
+  const auto participantOffset = includeReplyEpochs ? number(argv[8], 180, 0) : 0;
   const std::uint64_t initialQuantity = (static_cast<std::uint64_t>(count) * (count + 1)) / 2
                                         + senders + 1;
   std::vector<std::unique_ptr<Feed>> feeds;
@@ -247,7 +249,7 @@ int main(int argc, char **argv) try {
   for (std::size_t subscriber = 0; subscriber < subscriberCount; ++subscriber) {
     feeds.push_back(std::make_unique<Feed>(publicPort, instrument, snapshotQuotes));
   }
-  auto maker = OrderClient::login(orderPort, credentials(1));
+  auto maker = OrderClient::login(orderPort, credentials(participantOffset + 1));
   maker.submit(ClientNewLimitOrder{1, instrument, OrderSide::Sell, 100, initialQuantity});
   require(maker.receive().status == ResponseStatus::Accepted, "Resting liquidity was rejected");
   for (auto &feed : feeds) {
@@ -257,7 +259,7 @@ int main(int argc, char **argv) try {
   std::vector<OrderClient> clients;
   clients.reserve(senders);
   for (std::size_t i = 0; i < senders; ++i) {
-    auto &client = clients.emplace_back(OrderClient::login(orderPort, credentials(i + 2)));
+    auto &client = clients.emplace_back(OrderClient::login(orderPort, credentials(participantOffset + i + 2)));
     client.submit(ClientNewMarketOrder{0, instrument, OrderSide::Buy, 1});
     require(client.receive().filledQuantity == 1, "Warmup market order was not filled");
     for (auto &feed : feeds) {
@@ -271,6 +273,7 @@ int main(int argc, char **argv) try {
     stamp.store(0, std::memory_order_relaxed);
   }
   Runs orderToReply(count), engineToReply(count);
+  Runs replyEpochs(includeReplyEpochs ? count : 0);
   std::vector<std::future<void>> writers;
   writers.reserve(senders);
 
@@ -302,6 +305,9 @@ int main(int argc, char **argv) try {
                 reply.responseNs <= observedEpoch, "Private order result or timestamp differs");
         orderToReply[index] = observed - start;
         engineToReply[index] = observedEpoch - reply.responseNs;
+        if (includeReplyEpochs) {
+          replyEpochs[index] = observedEpoch;
+        }
       }
     }));
   }
@@ -322,12 +328,16 @@ int main(int argc, char **argv) try {
     merge(publicTimings.quoteToReader, samples.quoteToReader);
   }
 
-  if (argc == 8) {
+  if (argc >= 8) {
     std::ofstream samples(argv[7], std::ios::binary);
     const std::array<std::uint64_t, 2> interval{workloadStart, workloadEnd};
     samples.write(reinterpret_cast<const char *>(interval.data()), sizeof(interval));
     samples.write(reinterpret_cast<const char *>(orderToReply.data()),
                   orderToReply.size() * sizeof(orderToReply.front()));
+    if (includeReplyEpochs) {
+      samples.write(reinterpret_cast<const char *>(replyEpochs.data()),
+                    replyEpochs.size() * sizeof(replyEpochs.front()));
+    }
     samples.close();
     require(static_cast<bool>(samples), "Could not write benchmark reply samples");
   }

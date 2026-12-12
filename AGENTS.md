@@ -5,6 +5,7 @@ Read [CONTEXT.md](CONTEXT.md) for the source map, runnable entry points, and cur
 ## Repository skills
 
 - Use [simx-dev](.agents/skills/simx-dev/SKILL.md) for implementation, debugging, and performance work.
+- Use [simx-opz](.agents/skills/simx-opz/SKILL.md) for measured runtime optimization and repeated work across module and service boundaries.
 - Use [simx-review](.agents/skills/simx-review/SKILL.md) to review a diff or audit engine correctness, performance, or lifecycle behavior.
 - Use [simx-doc-sync](.agents/skills/simx-doc-sync/SKILL.md) when an API, command, data format, or documented behavior changes.
 

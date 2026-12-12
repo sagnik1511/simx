@@ -29,8 +29,9 @@ detect a gap even if no further live event arrives.
 
 [![Public feed recovery example with live sequence 100, a gap through 103, a quote snapshot at 103 and live sequence 104](diagrams/feed-recovery.svg)](diagrams/feed-recovery.svg)
 
-A snapshot restores current top-of-book quotes. Trade replay is a separate
-capability and is currently unavailable. At session shutdown a clean drain
+A snapshot restores current top-of-book quotes. Historical trades are
+available through [PostgreSQL-backed REST](postgres-history.md#historical-rest-queries).
+At session shutdown a clean drain
 consumes queued orders while the private result consumer remains connected.
 The next matching session creates fresh rings and loads opening LTP.
 

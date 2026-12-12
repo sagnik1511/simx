@@ -114,3 +114,7 @@ PYTHON ?= python3
 
 run-partition-services-test: partition-services
 	SIMX_BIN_DIR="$(abspath $(BIN_DIR))" sh tests/run_partition_services.sh "$(PYTHON)"
+
+.PHONY: run-history-battle
+run-history-battle: partition-services benchmarks/full_partition
+	"$(PYTHON)" -B benchmarks/history_battle.py "$(BIN_DIR)" $(BENCHMARK_ARGS)

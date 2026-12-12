@@ -33,14 +33,22 @@ createdb simx_marketdata
 ```
 
 Set `SIMX_HISTORY_DSN` for the same PostgreSQL server in the ingester and
-REST shells. The application switches database names for each domain.
-The ingester role needs the PostgreSQL `TEMP` privilege on
-`simx_backoffice` and `simx_marketdata` for its connection-local staging tables.
+REST shells. The application switches database names for each domain. Within each
+database, it selects a schema from the resolved absolute path of the
+configuration's `runtime_dir`. This keeps checkpoints, reference data,
+trades and account history separate when runtimes reuse a date and
+partition ID. Use the same runtime path when advancing the trading date
+to keep its history available.
+
+The setup role needs permission to create schemas. If you use separate
+roles, grant the ingester and REST role access to the runtime schemas and
+their tables. The ingester also needs `TEMP` on `simx_backoffice` and
+`simx_marketdata` for connection-local staging tables.
 
 ```sh
 export SIMX_HISTORY_DSN='host=127.0.0.1 port=5432 dbname=postgres'
 data/rest-venv/bin/python -m pip install -r requirements-rest.txt
-data/rest-venv/bin/python -m services.history --init
+data/rest-venv/bin/python -m services.history --init data/partitions.json
 data/rest-venv/bin/python -m services.history data/partitions.json
 ```
 
@@ -48,7 +56,22 @@ Then start the [partition launcher and REST service](partition-services.md)
 with the same partition configuration. The ingester also accepts `--once`
 to process available rows and exit. PostgreSQL can be restarted while the
 workers keep appending journal records. The ingester resumes from its last
-committed ordinal for each partition and day.
+committed ordinal for each partition and day. Each ingester remembers the
+last consumed extent of unchanged journal files and checks PostgreSQL
+again when a file changes or the ingester reconnects. Stop the long-running
+ingester before manually rewinding checkpoints, then replay with a new
+process.
+
+### Upgrade or relocate a runtime
+
+Stop the old ingester. Run `--init data/partitions.json` with the target
+configuration, then run `services.history --once data/partitions.json`
+with the same Python interpreter to rebuild history from that runtime's
+existing journals. Restart the ingester and REST with the target
+configuration. Pre-upgrade rows in PostgreSQL's `public` schemas are
+preserved. The replay restores the dates whose journals are available in
+the runtime directory. A different resolved path uses a new schema, so
+use the same initialization and replay procedure after a directory move.
 
 ## Historical REST queries
 
@@ -79,9 +102,13 @@ acknowledged before PostgreSQL commits, and an abrupt worker failure can
 lose entries that have not reached the journal.
 
 The ingester commits each database independently and advances the reference
-checkpoint after the two downstream writes succeed. The ingester uses
-`COPY` batches for orders, executions, trades, and quotes. Set-based SQL
-applies these rows and updates totals from newly inserted records. Keys based on trading
+checkpoint after the two downstream writes succeed. After 100 ms without
+journal writes, the ingester can read up to 8,192 records per batch to
+drain a backlog. Active journals keep the 2,048-record limit. The ingester
+uses `COPY` to stage order, execution, trade, and quote payloads. Each
+merge applies the batch's common trading date and partition ID once.
+Set-based SQL applies these rows and updates totals from newly inserted
+records. Keys based on trading
 date, partition ID, and journal ordinal make retries idempotent. Positions
 and traded totals are updated in the same database transactions as their
 new execution and trade rows. REST data can trail matching while batches are

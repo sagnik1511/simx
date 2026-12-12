@@ -11,5 +11,4 @@ for database in simx_refdata simx_backoffice simx_marketdata; do
 done
 
 export SIMX_HISTORY_DSN="host=$cluster dbname=postgres"
-"$1" -m services.history --init
-"$1" -B tests/partition_services.py
+"$1" -B -m unittest discover -s tests -p partition_services.py

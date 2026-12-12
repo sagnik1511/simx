@@ -105,6 +105,9 @@ sending orders and wait for private replies before stopping the launcher.
 
 A second session with the same runtime directory, partition ID, and date
 is refused to protect existing snapshots and journals. For a fresh
-simulation, use a new trading date or a separate simulation environment.
+simulation, use a new trading date or a separate runtime directory.
+Initialize PostgreSQL history for the new configuration before starting its
+ingester. Each runtime has its own PostgreSQL schemas and can reuse dates
+and partition IDs on the same PostgreSQL instance.
 See [PostgreSQL history](postgres-history.md) for the table layout, query
 endpoints, and test prerequisites.

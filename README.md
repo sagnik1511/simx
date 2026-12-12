@@ -1,11 +1,14 @@
 # SIMX
-****SIMX**** is a high-performance exchange simulation framework designed to provide a realistic environment for multiple autonomous trading agents to interact, compete, and learn.
+SIMX is a C++ exchange simulator with a price-time matching engine, private
+TCP orders, and a separate sequenced public feed. It supports multiple
+partitions with distinct contracts and serves reference, account, and
+historical data through FastAPI and PostgreSQL.
 
-The core idea is to build an exchange from the ground up rather than treating the market as a simple price/time-series environment.
+- [Run a local partition](docs/quickstart.md)
+- [Run configured partitions and REST](docs/partition-services.md)
+- [Set up PostgreSQL history and replay](docs/postgres-history.md)
+- [Run benchmarks and inspect results](docs/performance.md)
 
-At the center of SIMX is a ****Central Limit Order Book (CLOB)**** and a low-latency ****matching engine****. Around the exchange, SIMX will provide market participants, market dynamics, agent interaction, and eventually reinforcement-learning environments.
-
----
 ## Vision
 The long-term goal of SIMX is to create a simulated exchange where multiple RL agents can participate in the same market.
 
@@ -653,39 +656,23 @@ and the REST layer.
 
 ---
 ## Project Structure
-The exact structure may evolve, but conceptually:
+| Path | Responsibility |
+|---|---|
+| `simx/include/`, `simx/src/` | Matching engine, order-book types, instrument registry, and opening and closing prices |
+| `simx/ipc/`, `simx/services/` | Shared-memory transport, TCP gateway, native snapshots, and journal writer |
+| `matching-gateway.cpp`, `order-transport.cpp`, `market-data-distributor.cpp` | Exchange process entry points |
+| `services/`, `services/sql/` | Partition launcher, PostgreSQL ingestion and schema, and FastAPI endpoints |
+| `sims/`, `tests/`, `benchmarks/` | Simulators, integration tests, and benchmark drivers |
+| `docs/` | Zensical guides, diagrams, and performance measurements |
 
-```text
-SIMX/
-│
-├── include/
-│   └── simx/
-│       ├── matchingEngine.hpp
-│       ├── orderBook.hpp
-│       ├── order.hpp
-│       └── ...
-│
-├── src/
-│   ├── matchingEngine.cpp
-│   ├── orderBook.cpp
-│   └── ...
-│
-├── tests/
-│   ├── matching/
-│   └── ...
-│
-├── benchmarks/
-│   └── ...
-│
-├── simulation/
-│   └── ...
-│
-├── docs/
-│   └── matchingEngine.md
-│
-└── README.md
+Run the PostgreSQL recovery benchmark with Python REST dependencies installed
+and `initdb`, `pg_ctl`, and `createdb` on `PATH`. It uses a disposable
+cluster and loopback sockets.
+
+```sh
+make run-history-battle PYTHON=data/rest-venv/bin/python
 ```
----
+
 ## Current Focus
 The immediate focus is the exchange core:
 
@@ -732,12 +719,3 @@ The eventual target is:
                    ▼
               Agent Rewards
 ```
----
-## Status
-SIMX is currently in active development.
-
-The matching-engine layer is functional and has been benchmarked at the 10M-operation scale, including multi-instrument market simulations.
-
-The local single-partition exchange, C++ order client, and public feed are
-available now. The [roadmap](#roadmap) tracks the remaining exchange,
-simulation, and agent work.

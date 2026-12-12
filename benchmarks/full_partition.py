@@ -1,7 +1,6 @@
 """Run the TCP order gateway, matching worker and public TCP distributor on loopback."""
 
 import argparse
-import os
 from pathlib import Path
 import select
 import socket
@@ -9,7 +8,11 @@ import subprocess
 import tempfile
 
 
+from benchmark_support import write_credentials
+
+
 def ready(process, prefix):
+    """Wait for one expected message on a service's startup pipe."""
     readable, _, _ = select.select([process.stdout], [], [], 10)
     if not readable:
         raise RuntimeError(f"{process.args[0]} startup timed out")
@@ -19,52 +22,75 @@ def ready(process, prefix):
     return line
 
 
+# Profilers and exchange processes must share the same startup and teardown scope.
+# pylint: disable-next=too-many-locals,too-many-branches,too-many-statements
 def run(args, senders, trial):
+    """Run and optionally profile one single-partition loopback trial."""
     with tempfile.TemporaryDirectory(prefix="simx-bench-", dir="/tmp") as temporary:
         directory = Path(temporary)
         orders = directory / "orders"
         replies = directory / "replies"
         market = directory / "market"
         credentials = directory / "credentials"
-        with open(credentials, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
-            for participant in range(1, senders + 2):
-                token = bytes([participant]) + bytes(30) + bytes([119])
-                output.write(f"{participant} {token.hex()}\n")
+        write_credentials(credentials, range(1, senders + 2))
 
         with socket.socket() as reserve:
             reserve.bind(("127.0.0.1", 0))
             order_port = reserve.getsockname()[1]
 
+        # The trial stops children and profilers together in its finally block.
         children = []
         profiles = []
 
         def start(name, *options, stdin=None):
-            process = subprocess.Popen([args.bin_dir / name, *map(str, options)], bufsize=0,
-                                       stdout=subprocess.PIPE, stdin=stdin)
+            process = subprocess.Popen(  # pylint: disable=consider-using-with
+                [args.bin_dir / name, *map(str, options)],
+                bufsize=0,
+                stdout=subprocess.PIPE,
+                stdin=stdin,
+            )
             children.append(process)
             return process
 
         try:
-            worker = start("matching-gateway", "run", orders, replies, "20261212",
-                           directory / "ltp", market)
+            worker = start(
+                "matching-gateway", "run", orders, replies, "20261212", directory / "ltp", market
+            )
             ready(worker, b"Matching gateway ready")
             publisher = start("market-data-distributor", market, 0)
             public_port = int(ready(publisher, b"Market data listening").rsplit(b":", 1)[1])
             gateway = start("order-transport", "gateway", orders, order_port, credentials, replies)
             ready(gateway, b"Listening")
-            driver = start("benchmarks/full_partition", order_port, public_port, senders, args.orders,
-                           args.subscribers, stdin=subprocess.PIPE)
+            driver = start(
+                "benchmarks/full_partition",
+                order_port,
+                public_port,
+                senders,
+                args.orders,
+                args.subscribers,
+                stdin=subprocess.PIPE,
+            )
             ready(driver, b"ready")
 
             if args.profile_dir:
-                for name, process in (("order-gateway", gateway), ("matching-worker", worker),
-                                      ("public-distributor", publisher)):
+                for name, process in (
+                    ("order-gateway", gateway),
+                    ("matching-worker", worker),
+                    ("public-distributor", publisher),
+                ):
                     path = args.profile_dir / f"{name}.sample.txt"
                     with path.with_suffix(".log").open("wb") as log:
-                        sample = subprocess.Popen(
-                            ["sample", str(process.pid), str(args.profile_seconds), "1",
-                             "-file", str(path)],
-                            stdout=log, stderr=subprocess.STDOUT,
+                        sample = subprocess.Popen(  # pylint: disable=consider-using-with
+                            [
+                                "sample",
+                                str(process.pid),
+                                str(args.profile_seconds),
+                                "1",
+                                "-file",
+                                str(path),
+                            ],
+                            stdout=log,
+                            stderr=subprocess.STDOUT,
                         )
                     profiles.append(sample)
 
@@ -80,7 +106,9 @@ def run(args, senders, trial):
                 throughput = rows[-1].split(",")
                 workload_seconds = int(throughput[1]) / float(throughput[-1])
                 if workload_seconds < args.profile_seconds + 0.5:
-                    raise RuntimeError("Order workload was too short for the requested profile duration")
+                    raise RuntimeError(
+                        "Order workload was too short for the requested profile duration"
+                    )
 
             for row in rows:
                 print(f"{trial},{senders},{args.subscribers},{row}", flush=True)
@@ -102,6 +130,7 @@ def run(args, senders, trial):
 
 
 def main():
+    """Parse benchmark settings and run the selected sender counts."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bin_dir", type=Path)
     parser.add_argument("--clients", type=int, nargs="+", default=[1, 8, 24])
@@ -125,7 +154,10 @@ def main():
         args.profile_dir = args.profile_dir.resolve()
         args.profile_dir.mkdir(parents=True, exist_ok=True)
 
-    print("trial,clients,subscribers,metric,count,p50_ns,p99_ns,p999_ns,max_ns,orders_per_second", flush=True)
+    print(
+        "trial,clients,subscribers,metric,count,p50_ns,p99_ns,p999_ns,max_ns,orders_per_second",
+        flush=True,
+    )
     for trial in range(1, args.trials + 1):
         counts = args.clients if trial % 2 else reversed(args.clients)
         for senders in counts:

@@ -14,7 +14,9 @@ from .native import NativeSnapshots
 
 
 def start(children: list[subprocess.Popen], args: Sequence[str | Path], ready: str):
-    process = subprocess.Popen(args, stdout=subprocess.PIPE, text=True)
+    """Start and track a worker, then wait for its readiness message."""
+    # The launcher drains workers before closing these handles in wait_until.
+    process = subprocess.Popen(args, stdout=subprocess.PIPE, text=True)  # pylint: disable=consider-using-with
     children.append(process)
     assert process.stdout is not None
     readable, _, _ = select.select([process.stdout], [], [], 15)
@@ -26,12 +28,14 @@ def start(children: list[subprocess.Popen], args: Sequence[str | Path], ready: s
 
 
 def terminate(processes: list[subprocess.Popen]):
+    """Send termination to the children that are still running."""
     for process in processes:
         if process.poll() is None:
             process.terminate()
 
 
 def wait_until(processes: list[subprocess.Popen], seconds: float):
+    """Wait for children within one shared deadline and kill overdue processes."""
     deadline = time.monotonic() + seconds
     for process in processes:
         try:
@@ -39,9 +43,11 @@ def wait_until(processes: list[subprocess.Popen], seconds: float):
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+        process.stdout.close()
 
 
 def run(config: Config):
+    """Launch each partition in dependency order and drain workers on shutdown."""
     participants = ",".join(map(str, load_credentials(config.credentials_file)))
     for partition in config.partitions:
         partition.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -56,20 +62,48 @@ def run(config: Config):
         try:
             for index, partition in enumerate(config.partitions):
                 prefix = Path(temp) / str(index)
-                ingress, egress, market = (prefix.with_suffix(suffix) for suffix in (".in", ".out", ".md"))
+                ingress, egress, market = (
+                    prefix.with_suffix(suffix) for suffix in (".in", ".out", ".md")
+                )
                 symbols = ",".join(str(contract.instrument_id) for contract in partition.contracts)
-                start(workers, [
-                    config.bin_dir / "matching-gateway", "run-partition", ingress, egress,
-                    config.trading_date, partition.directory / "ltp", market,
-                    partition.snapshot(config.trading_date), symbols, participants,
-                ], "Matching gateway ready")
-                start(feeds, [
-                    config.bin_dir / "market-data-distributor", market, str(partition.feed_port), symbols,
-                ], "Market data listening")
-                start(orders, [
-                    config.bin_dir / "order-transport", "gateway", ingress, str(partition.order_port),
-                    config.credentials_file, egress,
-                ], "Listening on")
+                start(
+                    workers,
+                    [
+                        config.bin_dir / "matching-gateway",
+                        "run-partition",
+                        ingress,
+                        egress,
+                        config.trading_date,
+                        partition.directory / "ltp",
+                        market,
+                        partition.snapshot(config.trading_date),
+                        symbols,
+                        participants,
+                    ],
+                    "Matching gateway ready",
+                )
+                start(
+                    feeds,
+                    [
+                        config.bin_dir / "market-data-distributor",
+                        market,
+                        str(partition.feed_port),
+                        symbols,
+                    ],
+                    "Market data listening",
+                )
+                start(
+                    orders,
+                    [
+                        config.bin_dir / "order-transport",
+                        "gateway",
+                        ingress,
+                        str(partition.order_port),
+                        config.credentials_file,
+                        egress,
+                    ],
+                    "Listening on",
+                )
                 print(f"Partition {partition.partition_id} ready", flush=True)
 
             children = orders + feeds + workers
@@ -88,10 +122,12 @@ def run(config: Config):
 
 
 def interrupt(_signal, _frame):
+    """Route SIGTERM through the same teardown path as Ctrl-C."""
     raise KeyboardInterrupt
 
 
 def main():
+    """Load the partition configuration and run the native services."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
     args = parser.parse_args()

@@ -16,6 +16,71 @@ the baseline, using unrounded trial data where available. Lower latency and
 allocation counts are improvements, as is higher throughput. Unchanged values,
 single-configuration measurements, and profile sample shares are uncolored.
 
+## Idle PostgreSQL journal scans
+
+Compared with `9aeaf69` on December 12, 2026, on the same Apple M2 with
+Python 3.12.9 and PostgreSQL 16.9. Each trial warmed one connection against
+64 closed session journals and timed 100 scans with no new records. Five
+before/after pairs alternated checkout order against the same disposable
+database. The old scanner queried for the advisory lock and durable
+checkpoint for each archive on every scan. The new scanner checks the
+file extent and only queries changed or unconfirmed journals. Active
+batches also skip a session upsert unless they initialize or update the
+session lifecycle.
+
+| Metric | Before | After |
+|---|---:|---:|
+| Idle scan, median of trial means | 6.834 ms | <span class="perf-result perf-gain">0.463 ms <small>↓ 93.2%</small></span> |
+| Idle scan, trial range | 6.778–6.924 ms | 0.461–0.465 ms |
+
+The end-to-end workload used two partitions with distinct symbols, four
+senders and one public subscriber per partition, and 2,000 orders per
+sender. Five pairs used the same native binaries and fresh databases
+per run. All 16,000 fills per run reached REST. The latencies below are
+medians of trial p99s. The baseline and candidate ranges overlap for all
+three metrics, so the end-to-end changes are inconclusive.
+
+| Metric | Before | After |
+|---|---:|---:|
+| Order → private reply p99 | 630.5 µs | <span class="perf-result perf-slight-loss">643.5 µs <small>↑ 2.1%</small></span> |
+| Order throughput | 20,528/s | <span class="perf-result perf-slight-loss">20,427/s <small>↓ 0.5%</small></span> |
+| Fill → REST p99 | 102.9 ms | <span class="perf-result perf-slight-gain">99.5 ms <small>↓ 3.4%</small></span> |
+
+The append, incomplete-header, partial-record, clean-close, and replay
+checks verified that a consumed extent does not hide subsequent records.
+To reproduce the idle scan, provide a checkout at `9aeaf69` and put the
+PostgreSQL utilities on `PATH`.
+
+```sh
+make partition-services
+data/rest-venv/bin/python benchmarks/history_scan.py /path/to/baseline-checkout
+```
+
+For the full pipeline workload, run the PostgreSQL case of
+`benchmarks/history_pipeline.py bin --workloads 2x4 --orders 2000 --trials 5 --poll-ms 20`
+in both checkouts with the same binaries.
+
+### Runtime-isolated checkpoints
+
+Compared the history ingester immediately before and after the runtime
+schema change on December 12, 2026, on the same Apple M2 and PostgreSQL
+16.9 setup. Repeated both workloads above with the same native binaries
+and five alternating before/after pairs. The idle scan reused the same
+64 archives. The live workload used two partitions, eight senders total,
+one feed subscriber per partition and 16,000 validated fills per run.
+
+| Metric | Before | After | Before trial range | After trial range |
+|---|---:|---:|---:|---:|
+| Idle scan, median of trial means | 0.458 ms | <span class="perf-result perf-slight-gain">0.457 ms <small>↓ 0.4%</small></span> | 0.454–0.470 ms | 0.454–0.459 ms |
+| Order → private reply p99 | 791.7 µs | <span class="perf-result perf-slight-gain">643.5 µs <small>↓ 18.7%</small></span> | 581.0–840.0 µs | 596.1–754.7 µs |
+| Order throughput | 20,570/s | <span class="perf-result perf-slight-gain">20,737/s <small>↑ 0.8%</small></span> | 20,313–20,729/s | 20,447–20,993/s |
+| Fill → REST p99 | 122.7 ms | <span class="perf-result perf-slight-gain">92.8 ms <small>↓ 24.4%</small></span> | 96.7–143.1 ms | 77.7–117.1 ms |
+
+All trial ranges overlap. The rerun shows no clear performance change.
+The integration test verified independent opening prices, fills, totals
+and positions for runtimes sharing a trading date and partition ID.
+Replaying from a rewound checkpoint left the original totals unchanged.
+
 ## PostgreSQL history pipeline
 
 Measured on December 12, 2026 on an Apple M2 running macOS 26.7.3, Apple
@@ -82,7 +147,7 @@ data/rest-venv/bin/python -B benchmarks/history_pipeline.py bin \
   --workloads 1x1 2x4 --orders 4000 --trials 6 --poll-ms 20
 ```
 
-### Recovery profile and bulk history ingestion
+### 100-client recovery results
 
 On December 12, 2026, the battle workload put 100 authenticated clients on
 three partitions on the same Apple M2 and PostgreSQL 16.9 setup. ALPHA,
@@ -93,6 +158,27 @@ the ingester after a separate 1.5-second interruption. One REST observer
 per partition paginated the trade endpoint and validated all fills. Catch-up
 time is measured from the last private reply to receipt of the last fill
 through REST.
+
+Each row is the median of two uninstrumented trials. Percent changes
+use the baseline from that comparison. The runtime-isolation row uses
+the earlier gateway and REST candidate as its reference.
+
+| Comparison | Stack | Orders/s | Reply p99 (ms) | Fill → REST p50 (s) | Fill → REST p99 (s) | Catch-up after reply (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Bulk ingestion comparison | Per-row ingester | **22,782** | 5.87 | 10.62 | 14.78 | 14.82 |
+| Bulk ingestion comparison | Bulk ingester | <span class="perf-result perf-loss">21,585 <small>↓ 5.3%</small></span> | <span class="perf-result perf-gain"><strong>5.23</strong> <small>↓ 11.0%</small></span> | <span class="perf-result perf-gain"><strong>6.02</strong> <small>↓ 43.3%</small></span> | <span class="perf-result perf-gain"><strong>6.43</strong> <small>↓ 56.5%</small></span> | <span class="perf-result perf-gain"><strong>6.37</strong> <small>↓ 57.0%</small></span> |
+| Gateway and REST comparison | Current bulk stack | **22,175** | 5.38 | — | 7.40 | 7.39 |
+| Gateway and REST comparison | Gateway and REST changes | <span class="perf-result perf-slight-loss">21,844 <small>↓ 1.5%</small></span> | <span class="perf-result perf-slight-gain"><strong>5.28</strong> <small>↓ 1.8%</small></span> | — | <span class="perf-result perf-gain"><strong>6.60</strong> <small>↓ 10.8%</small></span> | <span class="perf-result perf-gain"><strong>6.56</strong> <small>↓ 11.3%</small></span> |
+| Runtime isolation rerun | Runtime-isolated stack | <span class="perf-result perf-slight-loss">21,819 orders/s <small>↓ 0.1%</small></span> | <span class="perf-result perf-loss">5.76 ms <small>↑ 9.0%</small></span> | — | <span class="perf-result perf-loss">8.10 s <small>↑ 22.6%</small></span> | <span class="perf-result perf-loss">8.08 s <small>↑ 23.3%</small></span> |
+
+Run the current fault workload from the repository root with the REST
+dependencies installed and `initdb`, `pg_ctl`, and `createdb` on `PATH`.
+
+```sh
+make run-history-battle PYTHON=data/rest-venv/bin/python BENCHMARK_ARGS='--trials 2'
+```
+
+### Recovery profile and bulk history ingestion
 
 In the instrumented baseline, the ingester spent 12.11 s across back-office
 transactions, including 8.18 s in per-row execution inserts and result
@@ -110,11 +196,6 @@ spent 6.51 s in back-office transactions and 3.99 s in market-data
 transactions. The C++ binaries were identical across runs, and the
 uninstrumented runs used identical REST code.
 
-| Ingest mode | Reply p99 (ms) | Orders/s | Fill → REST p50 (s) | Fill → REST p99 (s) | Catch-up after last reply (s) |
-|---|---:|---:|---:|---:|---:|
-| Per-row ingester | 5.87 | **22,782** | 10.62 | 14.78 | 14.82 |
-| Bulk ingester | <span class="perf-result perf-gain"><strong>5.23</strong> <small>↓ 11.0%</small></span> | <span class="perf-result perf-loss">21,585 <small>↓ 5.3%</small></span> | <span class="perf-result perf-gain"><strong>6.02</strong> <small>↓ 43.3%</small></span> | <span class="perf-result perf-gain"><strong>6.43</strong> <small>↓ 56.5%</small></span> | <span class="perf-result perf-gain"><strong>6.37</strong> <small>↓ 57.0%</small></span> |
-
 Each row is the median of two uninstrumented runs. Catch-up fell by
 57.0% and reply p99 fell by 11.0%. Aggregate throughput was
 5.3% lower across these runs. The two baseline runs delivered
@@ -124,7 +205,7 @@ and REST fills were verified per run. Replay and account reconciliation
 passed after both restarts. REST returned HTTP 503 during the database
 outage.
 
-The ingester retains the 2,048-record limit per journal scan. An
+This version retained the 2,048-record limit per journal scan. An
 8,192-record trial caught up in 5.52 s, with a 5.30 ms private reply p99
 and 6.66 s fill-to-REST p99. The first 2,048-record bulk trial caught up in
 6.53 s, with a 5.17 ms reply p99 and 6.58 s fill-to-REST p99.
@@ -153,11 +234,6 @@ trade and quote endpoints now use typed FastAPI responses. Encoding a
 encoding, averaged over 100 calls on that host. A page containing an
 unsigned 64-bit maximum quantity decoded to identical JSON values.
 
-| Same fault workload | Orders/s | Order → reply p99 (ms) | Fill → REST p99 (s) | Catch-up after last reply (s) |
-|---|---:|---:|---:|---:|
-| Current bulk stack | **22,175** | 5.38 | 7.40 | 7.39 |
-| Gateway and REST changes | <span class="perf-result perf-slight-loss">21,844 <small>↓ 1.5%</small></span> | <span class="perf-result perf-slight-gain"><strong>5.28</strong> <small>↓ 1.8%</small></span> | <span class="perf-result perf-gain"><strong>6.60</strong> <small>↓ 10.8%</small></span> | <span class="perf-result perf-gain"><strong>6.56</strong> <small>↓ 11.3%</small></span> |
-
 Each row is the median of two uninstrumented runs. Both variants used the
 same bulk ingester, PostgreSQL and ingester restarts, and per-symbol REST
 polling. Every run validated 220,000 private replies, public trades and
@@ -172,6 +248,96 @@ also tested. None showed a clear throughput gain, and lowering PostgreSQL,
 REST and ingester priority extended catch-up to 9.77 s. Raw results and
 process CPU samples are in the ignored
 `data/benchmarks/reply-throughput-20261212/` directory.
+
+### 100-client battle test with runtime isolation
+
+The two runtime-isolated trials used normal process priority and reached
+21,582–22,055 orders/s. Reply p99 ranged from 5.45 to 6.08 ms, fill-to-REST
+p99 from 8.07 to 8.13 s, and catch-up from 8.05 to 8.12 s.
+
+The comparison uses the earlier uninstrumented trials above, so it
+does not isolate the effect of schema selection. Each rerun validated
+220,000 private replies, public trades, public quotes, and REST fills.
+The API returned HTTP 503 during the PostgreSQL outage and resumed
+per-symbol trade pagination after recovery. Catch-up starts at the last
+private reply and ends when the last fill is observed through REST.
+
+After all three workers closed, the test stopped the ingester, rewound
+all three checkpoints to zero, and replayed the committed journals in
+5.12–5.40 seconds. Ordered row hashes matched before
+and after replay across nine tables, including checkpoints, trades,
+quotes, executions, positions, and traded totals. PostgreSQL held 220,100
+trades including warmup fills and 440,200 private executions. The separate
+integration test also verified two runtime directories sharing a database,
+date, and partition ID without mixing their history.
+
+The `benchmarks/history_battle.py` runner uses the shared
+partition benchmark driver. Logs and trial JSON for these historical runs
+are in the ignored `data/benchmarks/runtime-isolated-battle-20261212/` directory.
+
+### Matched 100-client catch-up profile
+
+The historical 6.56 s and 8.08 s medians came from different runs. A
+diagnostic control changed only the schema from the runtime-specific
+schema to `public` and caught up in 6.54–9.88 s.
+Contemporaneous, unmodified runtime-schema runs spanned
+6.91–7.40 s. The overlapping ranges leave
+the historical difference unattributed to schema selection. One public-schema attempt
+reported a public feed gap and was excluded.
+
+In one instrumented baseline, the last trade batch committed **10.97 s**
+after the last private reply. The REST observer received the last fill
+**28 ms** later. After the ingester restart, back-office transactions took
+7.47 s in total and market-data transactions took 4.47 s. These timings
+include COPY, merge and commit work. COPY accounted for 3.17 s
+across both databases. Journal reads
+and decoding took 0.14 s and 0.45 s, respectively. The backlog was waiting
+mainly for ingestion transactions and merges.
+
+In the separate updated profile, the recovered ingester committed 120
+trade-bearing batches versus 280 in the baseline profile. Its COPY work
+took 1.95 s, back-office transactions 4.71 s, and market-data transactions
+2.86 s. The final fill reached REST 40 ms after the last trade commit.
+
+Staging rows now carry event fields only. Each merge supplies its common
+trading date and partition ID once, instead of serializing, transmitting
+and parsing them with every row. Journals still being written use 2,048
+records per batch. After 100 ms without a write, batches can grow to
+8,192 records while draining the backlog.
+
+Two alternating baseline/updated pairs used the same native binaries,
+100 clients split across ALPHA, BETA and GAMMA, 2,200 measured orders per
+client, and the same PostgreSQL and ingester outages. The baseline used
+runtime schemas and fixed 2,048-record batches. Table entries are medians
+of trial results, with ranges shown to make the variation visible.
+
+| Metric | Before | After | Before range | After range |
+|---|---:|---:|---:|---:|
+| Order throughput | 22,924 | <span class="perf-result perf-slight-loss">22,164 <small>↓ 3.3%</small></span> | 22,545–23,304 | 21,461–22,866 |
+| Private reply p99 (ms) | 7.62 | <span class="perf-result perf-gain">5.53 <small>↓ 27.5%</small></span> | 7.09–8.16 | 5.26–5.80 |
+| Fill → REST p99 (s) | 7.72 | <span class="perf-result perf-gain">6.44 <small>↓ 16.5%</small></span> | 7.71–7.73 | 6.11–6.78 |
+| Catch-up after final reply (s) | 7.65 | <span class="perf-result perf-gain">5.65 <small>↓ 26.2%</small></span> | 7.64–7.65 | 5.16–6.13 |
+| Replay from zero (s) | 5.49 | <span class="perf-result perf-gain">4.11 <small>↓ 25.1%</small></span> | 5.14–5.84 | 4.00–4.22 |
+
+Every measured run validated all 220,000 private replies and REST fills,
+and verified the associated public trades and quotes. Rewinding all three
+checkpoints to zero reproduced the same nine PostgreSQL table digests.
+The matching engine, TCP gateways, and journal writer used identical
+native binaries. Reply p99 fell in both pairs. Aggregate throughput fell
+3.3% at the median, with overlapping trial ranges. The throughput median
+during the PostgreSQL outage, when neither version could ingest, was
+22,371 replies/s before and 21,698 replies/s after. The trial variation leaves
+the effect on throughput unresolved.
+
+Eager batches of up to 8,192 records reduced catch-up from a 7.16 s
+median to 5.03 s but lowered throughput by 4.3%. Enabling larger batches
+only after the journal had gone quiet shortened replay, while catch-up
+varied from 6.30 to 7.52 s across three trials. Smaller staging rows
+with fixed-size batches caught up in 5.73 s and 8.15 s. The corresponding
+baselines caught up in 6.47 s and 7.91 s.
+
+The ignored `data/benchmarks/rest-catchup-matched-20261212/` directory
+contains the trial JSON, profile timings, and test logs.
 
 ## Single-subscriber public feed wake-up
 
@@ -216,12 +382,19 @@ Each pair used the same Apple M2 loopback setup as the preceding runs.
 All p99 columns use medians of trial percentiles. The four-subscriber
 public measurements pool the four receivers within each trial.
 
-| Senders | Subscribers | Private order → reply p99 (µs) | Order → public trade p99 (µs) | Order → public quote p99 (µs) | Orders/s |
-|---:|---:|---:|---:|---:|---:|
-| 1 | 1 | **181.6** → <span class="perf-result perf-slight-loss">185.1 <small>↑ 1.9%</small></span> | 213.6 → <span class="perf-result perf-gain"><strong>167.7</strong> <small>↓ 21.5%</small></span> | 214.2 → <span class="perf-result perf-gain"><strong>167.7</strong> <small>↓ 21.7%</small></span> | **9,780** → <span class="perf-result perf-slight-loss">9,498 <small>↓ 2.9%</small></span> |
-| 8 | 1 | **448.5** → <span class="perf-result perf-loss">474.2 <small>↑ 5.7%</small></span> | **474.9** → <span class="perf-result perf-slight-loss">481.5 <small>↑ 1.4%</small></span> | **475.0** → <span class="perf-result perf-slight-loss">481.5 <small>↑ 1.4%</small></span> | **23,651** → <span class="perf-result perf-loss">22,350 <small>↓ 5.5%</small></span> |
-| 24 | 1 | **1,219.2** → <span class="perf-result perf-slight-loss">1,220.0 <small>↑ 0.1%</small></span> | **1,198.6** → <span class="perf-result perf-slight-loss">1,212.5 <small>↑ 1.2%</small></span> | **1,198.7** → <span class="perf-result perf-slight-loss">1,212.6 <small>↑ 1.2%</small></span> | **24,048** → <span class="perf-result perf-slight-loss">22,869 <small>↓ 4.9%</small></span> |
-| 24 | 4 | **2,068.8** → <span class="perf-result perf-slight-loss">2,076.4 <small>↑ 0.4%</small></span> | **2,129.5** → <span class="perf-result perf-slight-loss">2,137.0 <small>↑ 0.3%</small></span> | **2,129.6** → <span class="perf-result perf-slight-loss">2,137.0 <small>↑ 0.3%</small></span> | 13,206 → <span class="perf-result perf-slight-gain"><strong>13,383</strong> <small>↑ 1.3%</small></span> |
+| Comparison | Senders | Subscribers | Private reply p99 (µs) | Public trade p99 (µs) | Public quote p99 (µs) | Orders/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control polling and batching | 1 | 1 | 173.5 → <span class="perf-result perf-slight-gain"><strong>172.2</strong> <small>↓ 0.7%</small></span> | **192.4** → <span class="perf-result perf-loss">213.9 <small>↑ 11.2%</small></span> | **192.4** → <span class="perf-result perf-loss">213.9 <small>↑ 11.2%</small></span> | 9,185 → <span class="perf-result perf-gain"><strong>9,891</strong> <small>↑ 7.7%</small></span> |
+| Single-subscriber wake-up | 1 | 1 | **181.6** → <span class="perf-result perf-slight-loss">185.1 <small>↑ 1.9%</small></span> | 213.6 → <span class="perf-result perf-gain"><strong>167.7</strong> <small>↓ 21.5%</small></span> | 214.2 → <span class="perf-result perf-gain"><strong>167.7</strong> <small>↓ 21.7%</small></span> | **9,780** → <span class="perf-result perf-slight-loss">9,498 <small>↓ 2.9%</small></span> |
+| Control polling and batching | 8 | 1 | 470.8 → <span class="perf-result perf-gain"><strong>443.8</strong> <small>↓ 5.7%</small></span> | 484.0 → <span class="perf-result perf-slight-gain"><strong>470.8</strong> <small>↓ 2.7%</small></span> | 484.0 → <span class="perf-result perf-slight-gain"><strong>471.0</strong> <small>↓ 2.7%</small></span> | 23,190 → 23,193 (flat) |
+| Single-subscriber wake-up | 8 | 1 | **448.5** → <span class="perf-result perf-loss">474.2 <small>↑ 5.7%</small></span> | **474.9** → <span class="perf-result perf-slight-loss">481.5 <small>↑ 1.4%</small></span> | **475.0** → <span class="perf-result perf-slight-loss">481.5 <small>↑ 1.4%</small></span> | **23,651** → <span class="perf-result perf-loss">22,350 <small>↓ 5.5%</small></span> |
+| Control polling and batching | 24 | 1 | 1,220.9 → <span class="perf-result perf-slight-gain"><strong>1,187.1</strong> <small>↓ 2.8%</small></span> | 1,211.1 → <span class="perf-result perf-slight-gain"><strong>1,205.3</strong> <small>↓ 0.5%</small></span> | 1,211.1 → <span class="perf-result perf-slight-gain"><strong>1,205.4</strong> <small>↓ 0.5%</small></span> | 23,350 → 23,350 (flat) |
+| Single-subscriber wake-up | 24 | 1 | **1,219.2** → <span class="perf-result perf-slight-loss">1,220.0 <small>↑ 0.1%</small></span> | **1,198.6** → <span class="perf-result perf-slight-loss">1,212.5 <small>↑ 1.2%</small></span> | **1,198.7** → <span class="perf-result perf-slight-loss">1,212.6 <small>↑ 1.2%</small></span> | **24,048** → <span class="perf-result perf-slight-loss">22,869 <small>↓ 4.9%</small></span> |
+| Control polling and batching | 24 | 4 | 2,391.0 → <span class="perf-result perf-gain"><strong>2,240.7</strong> <small>↓ 6.3%</small></span> | 2,438.6 → <span class="perf-result perf-gain"><strong>2,269.8</strong> <small>↓ 6.9%</small></span> | 2,438.7 → <span class="perf-result perf-gain"><strong>2,269.8</strong> <small>↓ 6.9%</small></span> | 11,550 → <span class="perf-result perf-gain"><strong>13,029</strong> <small>↑ 12.8%</small></span> |
+| Single-subscriber wake-up | 24 | 4 | **2,068.8** → <span class="perf-result perf-slight-loss">2,076.4 <small>↑ 0.4%</small></span> | **2,129.5** → <span class="perf-result perf-slight-loss">2,137.0 <small>↑ 0.3%</small></span> | **2,129.6** → <span class="perf-result perf-slight-loss">2,137.0 <small>↑ 0.3%</small></span> | 13,206 → <span class="perf-result perf-slight-gain"><strong>13,383</strong> <small>↑ 1.3%</small></span> |
+
+Each comparison used its own alternating baseline. The separate loopback
+profile below also reports p50 and p99.9.
 
 Run from the repository root.
 
@@ -249,12 +422,7 @@ There were three alternating baseline/updated pairs per workload.
 The p99 values are medians of trial p99s. Percent changes use unrounded
 measurements. Lower p99 and higher throughput indicate improvement.
 
-| Senders | Subscribers | Private order → reply p99 (µs) | Order → public trade p99 (µs) | Order → public quote p99 (µs) | Orders/s |
-|---:|---:|---:|---:|---:|---:|
-| 1 | 1 | 173.5 → <span class="perf-result perf-slight-gain"><strong>172.2</strong> <small>↓ 0.7%</small></span> | **192.4** → <span class="perf-result perf-loss">213.9 <small>↑ 11.2%</small></span> | **192.4** → <span class="perf-result perf-loss">213.9 <small>↑ 11.2%</small></span> | 9,185 → <span class="perf-result perf-gain"><strong>9,891</strong> <small>↑ 7.7%</small></span> |
-| 8 | 1 | 470.8 → <span class="perf-result perf-gain"><strong>443.8</strong> <small>↓ 5.7%</small></span> | 484.0 → <span class="perf-result perf-slight-gain"><strong>470.8</strong> <small>↓ 2.7%</small></span> | 484.0 → <span class="perf-result perf-slight-gain"><strong>471.0</strong> <small>↓ 2.7%</small></span> | 23,190 → 23,193 (flat) |
-| 24 | 1 | 1,220.9 → <span class="perf-result perf-slight-gain"><strong>1,187.1</strong> <small>↓ 2.8%</small></span> | 1,211.1 → <span class="perf-result perf-slight-gain"><strong>1,205.3</strong> <small>↓ 0.5%</small></span> | 1,211.1 → <span class="perf-result perf-slight-gain"><strong>1,205.4</strong> <small>↓ 0.5%</small></span> | 23,350 → 23,350 (flat) |
-| 24 | 4 | 2,391.0 → <span class="perf-result perf-gain"><strong>2,240.7</strong> <small>↓ 6.3%</small></span> | 2,438.6 → <span class="perf-result perf-gain"><strong>2,269.8</strong> <small>↓ 6.9%</small></span> | 2,438.7 → <span class="perf-result perf-gain"><strong>2,269.8</strong> <small>↓ 6.9%</small></span> | 11,550 → <span class="perf-result perf-gain"><strong>13,029</strong> <small>↑ 12.8%</small></span> |
+[Matched loopback results](#same-workload-rerun).
 
 The first prototype also reduced the worker's yield frequency and throttled
 public readiness checks for single subscribers. It raised throughput by 22%
@@ -283,14 +451,7 @@ two million iterations per standard workload and the same depth harness.
 The polling and TCP changes live in the surrounding services. These runs
 measure in-process matching and order lifecycle operations.
 
-| Workload | p50 before → current (ns) | p99 before → current (ns) | p99.9 before → current (ns) |
-|---|---:|---:|---:|
-| Limit match | 42.0 → 42.0 | 84.0 → 84.0 | **125.0** → <span class="perf-result perf-loss">146.0 <small>↑ 16.8%</small></span> |
-| Cancel | 42.0 → 42.0 | 62.5 → <span class="perf-result perf-gain"><strong>42.0</strong> <small>↓ 32.8%</small></span> | 84.0 → 84.0 |
-| Replace | 83.0 → 83.0 | 84.0 → 84.0 | 166.5 → <span class="perf-result perf-gain"><strong>146.0</strong> <small>↓ 12.3%</small></span> |
-| Market match | 42.0 → 42.0 | 84.0 → 84.0 | 125.0 → 125.0 |
-| Resting add+cancel | **46.7** → <span class="perf-result perf-slight-loss">47.4 <small>↑ 1.5%</small></span> | 57.0 → <span class="perf-result perf-slight-gain"><strong>54.5</strong> <small>↓ 4.4%</small></span> | 100.6 → <span class="perf-result perf-slight-gain"><strong>98.4</strong> <small>↓ 2.2%</small></span> |
-| 16-fill market sweep | 583.0 → 583.0 | **645.5** → <span class="perf-result perf-loss">708.0 <small>↑ 9.7%</small></span> | **792.0** → <span class="perf-result perf-loss">833.5 <small>↑ 5.2%</small></span> |
+[Matched engine results](#matched-matching-engine-workloads).
 
 Run from the repository root.
 
@@ -514,6 +675,34 @@ the burst. These samples include the receiver's observation time. The tests
 exercise normal local order traffic. Latency over a network and behavior during
 descriptor exhaustion were outside these timings.
 
+## Matched matching-engine workloads
+
+These three in-process comparisons used two million iterations per standard
+workload. Each row retains its own baseline and timing distribution. Results
+are in nanoseconds. Cold-start warmup, allocation profiles, and the earlier
+runs with different iteration counts remain in their own sections.
+
+| Comparison | Workload | p50 before → after | p99 before → after | p99.9 before → after |
+| --- | --- | ---: | ---: | ---: |
+| Reusable trade results | Limit match | 125 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 32.8%</small></span> | 188 → <span class="perf-result perf-gain"><strong>125 ns</strong> <small>↓ 33.5%</small></span> | 250 → <span class="perf-result perf-gain"><strong>167 ns</strong> <small>↓ 33.2%</small></span> |
+| Pooled book and index nodes | Limit match | 84 → <span class="perf-result perf-gain"><strong>42 ns</strong> <small>↓ 50.0%</small></span> | 125 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 32.8%</small></span> | 167 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 49.7%</small></span> |
+| Later engine rerun | Limit match | 42.0 → 42.0 | 84.0 → 84.0 | **125.0** → <span class="perf-result perf-loss">146.0 <small>↑ 16.8%</small></span> |
+| Reusable trade results | Cancel | 83 → 83 ns | 84 → 84 ns | 125 → 125 ns |
+| Pooled book and index nodes | Cancel | 83 → <span class="perf-result perf-gain"><strong>42 ns</strong> <small>↓ 49.4%</small></span> | 84 → <span class="perf-result perf-gain"><strong>42 ns</strong> <small>↓ 50.0%</small></span> | 125 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 32.8%</small></span> |
+| Later engine rerun | Cancel | 42.0 → 42.0 | 62.5 → <span class="perf-result perf-gain"><strong>42.0</strong> <small>↓ 32.8%</small></span> | 84.0 → 84.0 |
+| Reusable trade results | Replace | 166 → <span class="perf-result perf-gain"><strong>125 ns</strong> <small>↓ 24.7%</small></span> | 167 → 167 ns | 250 → <span class="perf-result perf-gain"><strong>230 ns</strong> <small>↓ 8.0%</small></span> |
+| Pooled book and index nodes | Replace | 125 → <span class="perf-result perf-gain"><strong>83 ns</strong> <small>↓ 33.6%</small></span> | 167 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 49.7%</small></span> | 229 → <span class="perf-result perf-gain"><strong>125 ns</strong> <small>↓ 45.4%</small></span> |
+| Later engine rerun | Replace | 83.0 → 83.0 | 84.0 → 84.0 | 166.5 → <span class="perf-result perf-gain"><strong>146.0</strong> <small>↓ 12.3%</small></span> |
+| Reusable trade results | Market match | 125 → <span class="perf-result perf-gain"><strong>83 ns</strong> <small>↓ 33.6%</small></span> | 146 → <span class="perf-result perf-gain"><strong>125 ns</strong> <small>↓ 14.4%</small></span> | 188 → <span class="perf-result perf-gain"><strong>146 ns</strong> <small>↓ 22.3%</small></span> |
+| Pooled book and index nodes | Market match | 83 → <span class="perf-result perf-gain"><strong>42 ns</strong> <small>↓ 49.4%</small></span> | 125 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 32.8%</small></span> | 167 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 49.7%</small></span> |
+| Later engine rerun | Market match | 42.0 → 42.0 | 84.0 → 84.0 | 125.0 → 125.0 |
+| Reusable trade results | Resting add/cancel with 8,192 live orders | 105 → <span class="perf-result perf-gain"><strong>77 ns</strong> <small>↓ 26.7%</small></span> | 149 → <span class="perf-result perf-gain"><strong>96 ns</strong> <small>↓ 35.6%</small></span> | 186 → <span class="perf-result perf-gain"><strong>138 ns</strong> <small>↓ 25.8%</small></span> |
+| Pooled book and index nodes | Resting add/cancel with 8,192 live orders | 77 → <span class="perf-result perf-gain"><strong>47 ns</strong> <small>↓ 39.0%</small></span> | 80 → <span class="perf-result perf-gain"><strong>50 ns</strong> <small>↓ 37.5%</small></span> | 139 → <span class="perf-result perf-gain"><strong>89 ns</strong> <small>↓ 36.0%</small></span> |
+| Later engine rerun | Resting add+cancel | **46.7** → <span class="perf-result perf-slight-loss">47.4 <small>↑ 1.5%</small></span> | 57.0 → <span class="perf-result perf-slight-gain"><strong>54.5</strong> <small>↓ 4.4%</small></span> | 100.6 → <span class="perf-result perf-slight-gain"><strong>98.4</strong> <small>↓ 2.2%</small></span> |
+| Reusable trade results | Market sweep across 16 price levels | 1,542 → <span class="perf-result perf-gain"><strong>1,208 ns</strong> <small>↓ 21.7%</small></span> | 1,729 → <span class="perf-result perf-gain"><strong>1,583 ns</strong> <small>↓ 8.4%</small></span> | 2,208 → <span class="perf-result perf-gain"><strong>1,834 ns</strong> <small>↓ 16.9%</small></span> |
+| Pooled book and index nodes | Market sweep across 16 price levels | 1,208 → <span class="perf-result perf-gain"><strong>583 ns</strong> <small>↓ 51.7%</small></span> | 1,292 → <span class="perf-result perf-gain"><strong>625 ns</strong> <small>↓ 51.6%</small></span> | 1,708 → <span class="perf-result perf-gain"><strong>771 ns</strong> <small>↓ 54.9%</small></span> |
+| Later engine rerun | 16-fill market sweep | 583.0 → 583.0 | **645.5** → <span class="perf-result perf-loss">708.0 <small>↑ 9.7%</small></span> | **792.0** → <span class="perf-result perf-loss">833.5 <small>↑ 5.2%</small></span> |
+
 ## Pooled order-book and index nodes
 
 The engine uses a session-owned unsynchronized pool for price levels, resting
@@ -527,14 +716,7 @@ to the upstream allocator. Orders remain caller-owned.
 On December 12, 2026, six alternating trials compared the pooled engine with
 `6fba7a1` at two million iterations per standard workload.
 
-| Workload | p50 before → after | p99 before → after | p99.9 before → after |
-|---|---:|---:|---:|
-| Limit match | 84 → <span class="perf-result perf-gain"><strong>42 ns</strong> <small>↓ 50.0%</small></span> | 125 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 32.8%</small></span> | 167 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 49.7%</small></span> |
-| Cancel | 83 → <span class="perf-result perf-gain"><strong>42 ns</strong> <small>↓ 49.4%</small></span> | 84 → <span class="perf-result perf-gain"><strong>42 ns</strong> <small>↓ 50.0%</small></span> | 125 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 32.8%</small></span> |
-| Replace | 125 → <span class="perf-result perf-gain"><strong>83 ns</strong> <small>↓ 33.6%</small></span> | 167 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 49.7%</small></span> | 229 → <span class="perf-result perf-gain"><strong>125 ns</strong> <small>↓ 45.4%</small></span> |
-| Market match | 83 → <span class="perf-result perf-gain"><strong>42 ns</strong> <small>↓ 49.4%</small></span> | 125 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 32.8%</small></span> | 167 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 49.7%</small></span> |
-| Resting add/cancel with 8,192 live orders | 77 → <span class="perf-result perf-gain"><strong>47 ns</strong> <small>↓ 39.0%</small></span> | 80 → <span class="perf-result perf-gain"><strong>50 ns</strong> <small>↓ 37.5%</small></span> | 139 → <span class="perf-result perf-gain"><strong>89 ns</strong> <small>↓ 36.0%</small></span> |
-| Market sweep across 16 price levels | 1,208 → <span class="perf-result perf-gain"><strong>583 ns</strong> <small>↓ 51.7%</small></span> | 1,292 → <span class="perf-result perf-gain"><strong>625 ns</strong> <small>↓ 51.6%</small></span> | 1,708 → <span class="perf-result perf-gain"><strong>771 ns</strong> <small>↓ 54.9%</small></span> |
+[Matched engine results](#matched-matching-engine-workloads).
 
 The sweep p99 fell about 52%. The small single-call results are close to the
 local timer's 42 ns granularity. The resting add/cancel figures are percentiles
@@ -597,14 +779,7 @@ On December 12, 2026, six alternating trials compared the working tree with
 harness builds the same workload against both APIs. Legacy trade destruction
 runs outside individual order timing.
 
-| Workload | p50 before → after | p99 before → after | p99.9 before → after |
-|---|---:|---:|---:|
-| Limit match | 125 → <span class="perf-result perf-gain"><strong>84 ns</strong> <small>↓ 32.8%</small></span> | 188 → <span class="perf-result perf-gain"><strong>125 ns</strong> <small>↓ 33.5%</small></span> | 250 → <span class="perf-result perf-gain"><strong>167 ns</strong> <small>↓ 33.2%</small></span> |
-| Cancel | 83 → 83 ns | 84 → 84 ns | 125 → 125 ns |
-| Replace | 166 → <span class="perf-result perf-gain"><strong>125 ns</strong> <small>↓ 24.7%</small></span> | 167 → 167 ns | 250 → <span class="perf-result perf-gain"><strong>230 ns</strong> <small>↓ 8.0%</small></span> |
-| Market match | 125 → <span class="perf-result perf-gain"><strong>83 ns</strong> <small>↓ 33.6%</small></span> | 146 → <span class="perf-result perf-gain"><strong>125 ns</strong> <small>↓ 14.4%</small></span> | 188 → <span class="perf-result perf-gain"><strong>146 ns</strong> <small>↓ 22.3%</small></span> |
-| Resting add/cancel with 8,192 live orders | 105 → <span class="perf-result perf-gain"><strong>77 ns</strong> <small>↓ 26.7%</small></span> | 149 → <span class="perf-result perf-gain"><strong>96 ns</strong> <small>↓ 35.6%</small></span> | 186 → <span class="perf-result perf-gain"><strong>138 ns</strong> <small>↓ 25.8%</small></span> |
-| Market sweep across 16 price levels | 1,542 → <span class="perf-result perf-gain"><strong>1,208 ns</strong> <small>↓ 21.7%</small></span> | 1,729 → <span class="perf-result perf-gain"><strong>1,583 ns</strong> <small>↓ 8.4%</small></span> | 2,208 → <span class="perf-result perf-gain"><strong>1,834 ns</strong> <small>↓ 16.9%</small></span> |
+[Matched engine results](#matched-matching-engine-workloads).
 
 The sweep median fell about 22%. Cancel latency was flat. Its benchmark loop
 still got faster because it also includes resting-order setup. Resting add and

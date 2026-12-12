@@ -24,6 +24,7 @@ ENGINE_METRICS = re.compile(
 
 
 def positive_int(value):
+    """Parse a strictly positive command-line integer."""
     number = int(value)
     if number < 1:
         raise argparse.ArgumentTypeError("must be a positive integer")
@@ -31,12 +32,20 @@ def positive_int(value):
 
 
 def build(engine, output, iterations):
+    """Build one benchmark executable against a selected source tree."""
     compiler = shlex.split(os.environ.get("CXX", "c++"))
     sources = sorted((engine / "simx" / "src").glob("*.cpp"))
     if not sources:
         raise ValueError(f"No matching engine source files found in {engine}")
-    flags = ["-std=c++17", "-O2", "-Wall", "-Wextra", f"-I{engine}",
-             f"-I{engine / 'simx' / 'include'}", f"-I{REPO}"]
+    flags = [
+        "-std=c++17",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        f"-I{engine}",
+        f"-I{engine / 'simx' / 'include'}",
+        f"-I{REPO}",
+    ]
     for program, source in (
         ("benchmark", REPO / "benchmark.cpp"),
         ("depth", REPO / "benchmarks" / "depth.cpp"),
@@ -46,21 +55,26 @@ def build(engine, output, iterations):
         harness = output / source.name
         harness.write_bytes(source.read_bytes())
         subprocess.run(
-            [*compiler, *flags, f"-DSIMX_BENCHMARK_ORDERS={iterations}",
-             *sources, harness, "-o", output / program],
+            [
+                *compiler,
+                *flags,
+                f"-DSIMX_BENCHMARK_ORDERS={iterations}",
+                *sources,
+                harness,
+                "-o",
+                output / program,
+            ],
             check=True,
         )
 
 
 def measure(directory):
+    """Run a benchmark binary and parse its report into named metrics."""
     output = subprocess.check_output([directory / "benchmark"], text=True)
     matches = ENGINE_METRICS.findall(output)
     if len(matches) != len(WORKLOADS):
         raise ValueError("Could not find the four standard benchmark results")
-    result = {
-        workload: tuple(map(float, metrics))
-        for workload, metrics in zip(WORKLOADS, matches)
-    }
+    result = {workload: tuple(map(float, metrics)) for workload, metrics in zip(WORKLOADS, matches)}
     output = subprocess.check_output([directory / "depth"], text=True)
     for line in output.splitlines():
         label, p50, p99, p999 = line.rsplit(" ", 3)
@@ -69,22 +83,29 @@ def measure(directory):
 
 
 def main():
+    """Compare alternating baseline and working-tree matching measurements."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", help="Git commit, branch, or tag for the baseline")
     parser.add_argument("--trials", type=positive_int, default=6)
-    parser.add_argument("--iterations", type=positive_int, default=2_000_000,
-                        help="iterations per standard workload (default: 2000000)")
+    parser.add_argument(
+        "--iterations",
+        type=positive_int,
+        default=2_000_000,
+        help="iterations per standard workload (default: 2000000)",
+    )
     args = parser.parse_args()
 
     trials = {"Baseline": [], "Working tree": []}
     with tempfile.TemporaryDirectory(prefix="simx-compare-") as directory:
         scratch = Path(directory)
         commit = subprocess.check_output(
-            ["git", "rev-parse", "--verify", "--end-of-options",
-             f"{args.baseline}^{{commit}}"], cwd=REPO, text=True,
+            ["git", "rev-parse", "--verify", "--end-of-options", f"{args.baseline}^{{commit}}"],
+            cwd=REPO,
+            text=True,
         ).strip()
         archive = subprocess.check_output(
-            ["git", "archive", "--format=zip", commit, "simx"], cwd=REPO,
+            ["git", "archive", "--format=zip", commit, "simx"],
+            cwd=REPO,
         )
         baseline = scratch / "baseline"
         working = scratch / "working"
@@ -102,12 +123,18 @@ def main():
                 print(f"Trial {trial + 1}/{args.trials} | {label}", flush=True)
                 trials[label].append(measure(path))
 
+    _print_comparison(trials)
+
+
+def _print_comparison(trials):
     print("\nMedian of trial percentiles, in ns")
     print(f"{'Workload':<24} {'Version':<13} {'p50':>9} {'p99':>9} {'p99.9':>9} {'Loop s':>9}")
     for workload in trials["Baseline"][0]:
         for label, results in trials.items():
-            medians = [statistics.median(column)
-                       for column in zip(*(result[workload] for result in results))]
+            medians = [
+                statistics.median(column)
+                for column in zip(*(result[workload] for result in results))
+            ]
             timings = " ".join(f"{value:9.1f}" for value in medians[:3])
             loop = f"{medians[3]:9.3f}" if len(medians) == 4 else "        -"
             print(f"{workload:<24} {label:<13} {timings} {loop}")

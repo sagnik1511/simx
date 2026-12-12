@@ -106,6 +106,12 @@ Order A → Order B → Order C
 
 A must execute before B, and B before C.
 
+A buy for seven units with a limit of 102 fills the two asks at 101 in
+arrival order, then uses two units from the ask at 102. The last ask keeps
+three units on the book.
+
+[![Price-time sweep. Seven units buy against A and B at 101 before taking two units from C at 102.](diagrams/price-time-sweep.svg)](diagrams/price-time-sweep.svg)
+
 This is why every `PriceLevel` maintains an ordered FIFO container.
 
 ---

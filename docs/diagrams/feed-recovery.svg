@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 292" role="img" aria-labelledby="title desc">
+  <title id="title">Public feed recovery after a full SHM ring</title>
+  <desc id="desc">In this example the subscriber receives live event 100. The ring drops events 101 through 103. The worker commits quote state at 103. The distributor sends Gap with first missing sequence 101 and snapshot watermark 103. Subscribers apply the snapshot at Snapshot End and resume at 104.</desc>
+  <style>
+    text { font-family: system-ui, sans-serif; }
+    :where(text:not([fill])) { fill: #f4f7fc; }
+    .caption { font-size: 13px; font-weight: 700; letter-spacing: 1.1px; }
+    .seq { font: 700 26px ui-monospace, monospace; }
+    .detail { font-size: 15px; fill: #c6d4e6; }
+    .wire { stroke-width: 3; fill: none; }
+  </style>
+  <rect width="760" height="292" rx="20" fill="#0b1322"/>
+  <path class="wire" stroke="#69e2b1" d="M100 126h105m355 0h102"/>
+  <path class="wire" stroke="#ffbc83" stroke-dasharray="6 6" d="M205 126h158"/>
+  <path class="wire" stroke="#75b8ff" d="M363 126h197"/>
+  <rect x="22" y="23" width="151" height="78" rx="12" fill="#163f3a" stroke="#46a985"/>
+  <rect x="188" y="23" width="181" height="78" rx="12" fill="#3a2b28" stroke="#b87142"/>
+  <rect x="384" y="23" width="188" height="78" rx="12" fill="#18334f" stroke="#5a99da"/>
+  <rect x="587" y="23" width="151" height="78" rx="12" fill="#163f3a" stroke="#46a985"/>
+  <text class="caption" x="97.5" y="48" text-anchor="middle">LAST LIVE</text>
+  <text class="seq" x="97.5" y="80" text-anchor="middle">100</text>
+  <text class="caption" x="278.5" y="48" text-anchor="middle">DROPPED UPSTREAM</text>
+  <text class="seq" x="278.5" y="80" text-anchor="middle">101–103</text>
+  <text class="caption" x="478" y="48" text-anchor="middle">SNAPSHOT WATERMARK</text>
+  <text class="seq" x="478" y="80" text-anchor="middle">103</text>
+  <text class="caption" x="662.5" y="48" text-anchor="middle">RESUME LIVE</text>
+  <text class="seq" x="662.5" y="80" text-anchor="middle">104</text>
+  <circle cx="97.5" cy="126" r="7" fill="#69e2b1"/>
+  <path d="m271.5 119 14 14m0-14-14 14" fill="none" stroke="#ffbc83" stroke-width="3"/>
+  <path d="m478 117 9 9-9 9-9-9z" fill="#75b8ff"/>
+  <path d="m652 118 17 8-17 8z" fill="#69e2b1"/>
+  <text class="detail" x="97.5" y="160" text-anchor="middle">Subscriber applies</text>
+  <text class="detail" x="97.5" y="182" text-anchor="middle">event 100.</text>
+  <text class="detail" x="278.5" y="160" text-anchor="middle">Live ring fills.</text>
+  <text class="detail" x="278.5" y="182" text-anchor="middle">Quote state keeps updating.</text>
+  <text class="detail" x="478" y="160" text-anchor="middle">Distributor sends Gap,</text>
+  <text class="detail" x="478" y="182" text-anchor="middle">then quote snapshot.</text>
+  <text class="detail" x="662.5" y="160" text-anchor="middle">Subscriber applies</text>
+  <text class="detail" x="662.5" y="182" text-anchor="middle">new live events.</text>
+  <rect x="22" y="216" width="716" height="53" rx="11" fill="#17263a" stroke="#405674"/>
+  <text class="caption" x="39" y="247" fill="#75b8ff">AT SNAPSHOT END</text>
+  <text x="201" y="248" font-size="15">Replace cached best bid and ask. Skipped trades remain unavailable.</text>
+</svg>

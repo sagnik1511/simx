@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 420" role="img" aria-labelledby="title desc">
+  <title id="title">One New order through SIMX</title>
+  <desc id="desc">A logged-in client submits a New order. The gateway stamps identity and ingress sequence. The worker validates, assigns an order ID and matches. The originating session gets one private result. If generated, trades and top-of-book changes enter the public feed.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#75b8ff"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, sans-serif; }
+    :where(text:not([fill])) { fill: #f4f7fc; }
+    .caption { font-size: 13px; font-weight: 700; letter-spacing: 1.35px; }
+    .title { font-size: 21px; font-weight: 700; }
+    .detail { font-size: 16px; fill: #c6d4e6; }
+    .box { fill: #17263a; stroke: #405674; }
+    .arrow { fill: none; stroke: #75b8ff; stroke-width: 2.6; marker-end: url(#arrow); }
+  </style>
+  <rect width="760" height="420" rx="20" fill="#0b1322"/>
+  <rect class="box" x="22" y="25" width="206" height="103" rx="12"/>
+  <rect class="box" x="264" y="25" width="236" height="103" rx="12"/>
+  <rect class="box" x="536" y="25" width="202" height="103" rx="12"/>
+  <text class="caption" x="38" y="49" fill="#75b8ff">ORDER CLIENT</text>
+  <text class="title" x="38" y="77">Sends New</text>
+  <text class="detail" x="38" y="104">After Login ACK</text>
+  <text class="caption" x="280" y="49" fill="#75b8ff">TCP ORDER GATEWAY</text>
+  <text class="title" x="280" y="77">Sequences order</text>
+  <text class="detail" x="280" y="104">Stamps participant + session</text>
+  <text class="caption" x="552" y="49" fill="#75b8ff">MATCHING WORKER</text>
+  <text class="title" x="552" y="77">Applies order</text>
+  <text class="detail" x="552" y="104">Validates and matches</text>
+  <path class="arrow" d="M228 77h36"/>
+  <path class="arrow" d="M500 77h36"/>
+  <path d="M650 128v48H130v26M130 296v26" stroke="#f4a7eb" stroke-width="2.6" fill="none" stroke-dasharray="7 5"/>
+  <path d="M681 128v123M421 296v26" stroke="#69e2b1" stroke-width="2.6" fill="none"/>
+  <rect x="22" y="202" width="330" height="94" rx="12" fill="#32243b" stroke="#b874b2"/>
+  <rect x="383" y="202" width="355" height="94" rx="12" fill="#13352f" stroke="#46a985"/>
+  <text class="caption" x="40" y="227" fill="#f4a7eb">PRIVATE RESULTS RING</text>
+  <text class="title" x="40" y="255">One result per command</text>
+  <text class="detail" x="40" y="280">Order ID, status and quantities</text>
+  <text class="caption" x="401" y="227" fill="#69e2b1">PUBLIC MARKET-DATA RING</text>
+  <text class="title" x="401" y="255">Events, when generated</text>
+  <text class="detail" x="401" y="280">One trade per fill, quote if changed</text>
+  <path d="m124 313 6 9 6-9" fill="#f4a7eb"/>
+  <path d="m415 313 6 9 6-9" fill="#69e2b1"/>
+  <rect class="box" x="22" y="322" width="330" height="75" rx="12"/>
+  <rect class="box" x="383" y="322" width="355" height="75" rx="12"/>
+  <text class="title" x="40" y="353">Originating session</text>
+  <text class="detail" x="40" y="379">Same connection, via order gateway</text>
+  <text class="title" x="401" y="353">Feed subscribers</text>
+  <text class="detail" x="401" y="379">Sequenced frames via distributor</text>
+</svg>

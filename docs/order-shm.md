@@ -59,6 +59,15 @@ const bool available = receiver.tryReceive(received);
 at the sender. `tryReceive` returns false when the ring is empty. A successful
 receive yields a copy of the record, allowing the sender to reuse its slot.
 
+### How slots are reused
+
+The read and write positions advance independently. The ring masks each
+position to select a physical slot. In the four-slot example, the consumer
+copies A, then the producer can write E into slot 0. The next read starts
+at slot 1 and reaches E after the older records.
+
+[![A four-slot FIFO ring fills with A to D. The consumer copies A, and the producer reuses slot zero for E. The read order becomes B, C, D, E.](diagrams/shm-ring-wrap.svg)](diagrams/shm-ring-wrap.svg)
+
 ## Verify the transport
 
 Run from the repository root.

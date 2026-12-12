@@ -53,6 +53,8 @@ pauses TCP reads. It publishes that command before accepting another. A
 successful socket write means the sender's local TCP stack accepted the bytes.
 In matching mode the TCP gateway returns the engine result asynchronously.
 
+[![Two gateway poll passes rotate the first client. If SHM fills, the gateway holds one sequenced command and retries it before reading more orders.](diagrams/gateway-ingress.svg)](diagrams/gateway-ingress.svg)
+
 The TCP frame is a versioned 48-byte record in big-endian byte order.
 Gateway-generated sequence and time fields appear only on the SHM side.
 

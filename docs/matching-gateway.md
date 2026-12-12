@@ -1,19 +1,6 @@
 # Matching gateway
 
-```mermaid
-flowchart LR
-    Clients["Logged-in TCP clients"] --> TCP["TCP order gateway"]
-    TCP --> Orders["SHM orders"]
-    Orders --> Worker["Matching gateway"]
-    Worker --> Engine["Matching engine"]
-    Engine --> Worker
-    Worker --> Results["Private SHM order results"]
-    Results --> TCP
-    TCP --> Clients
-    Worker --> Market["Public SHM market data"]
-    Market --> Distributor["Public TCP distributor"]
-    Distributor --> Reader["Public subscribers"]
-```
+[![Order command and result paths](diagrams/command-flow.svg)](architecture.md#one-command-through-the-exchange)
 
 The matching gateway polls the order ring and dispatches each 64-byte
 `OrderCommand` to `execute`, `modify`, or `cancel`. One worker owns the

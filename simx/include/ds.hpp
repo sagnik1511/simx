@@ -1,9 +1,11 @@
 #ifndef DS_HPP
 #define DS_HPP
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <list>
+#include <memory>
 #include <set>
 
 constexpr size_t MAX_PRICE_RANGE = 50000;
@@ -55,8 +57,8 @@ struct Trade {
 
 struct OrderBook {
 
-  std::array<PriceLevel *, MAX_PRICE_RANGE * 2 + 1> buySide;
-  std::array<PriceLevel *, MAX_PRICE_RANGE * 2 + 1> sellSide;
+  std::array<std::unique_ptr<PriceLevel>, MAX_PRICE_RANGE * 2 + 1> buySide{};
+  std::array<std::unique_ptr<PriceLevel>, MAX_PRICE_RANGE * 2 + 1> sellSide{};
 
   std::set<uint64_t> buyPrices;
   std::set<uint64_t> sellPrices;

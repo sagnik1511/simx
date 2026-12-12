@@ -48,6 +48,7 @@ using Instrument = uint16_t;
 // ============================================================
 
 constexpr uint64_t NUM_EVENTS = 10'000'000;
+constexpr size_t EXPECTED_LIVE_ORDERS = NUM_EVENTS / 2;
 
 constexpr size_t NUM_INSTRUMENTS = 8;
 
@@ -822,6 +823,13 @@ int main(int argc, char **argv) try {
   std::filesystem::create_directories(ltpDirectory);
   MatchingEngine engine(ltpDirectory);
 
+  std::vector<Instrument> activeInstruments;
+  activeInstruments.reserve(INSTRUMENTS.size());
+  for (const auto &config : INSTRUMENTS) {
+    activeInstruments.push_back(config.id);
+  }
+  engine.warmUp(activeInstruments, EXPECTED_LIVE_ORDERS);
+
   MarketStats stats;
 
   std::array<InstrumentState, NUM_INSTRUMENTS> states{};
@@ -865,7 +873,7 @@ int main(int argc, char **argv) try {
 
   for (auto &tracker : trackers) {
 
-    tracker.reserve(NUM_EVENTS / NUM_INSTRUMENTS / 2);
+    tracker.reserve(EXPECTED_LIVE_ORDERS / NUM_INSTRUMENTS);
   }
 
   // ----------------------------------------------------------

@@ -776,6 +776,37 @@ static void testInvalidReplaceKeepsOriginal() {
          "Invalid replace: original terms preserved");
 }
 
+static void testWarmUp() {
+  MatchingEngine engine;
+  constexpr Instrument other = 1;
+  engine.warmUp({INSTRUMENT_ID, other}, 64);
+  engine.warmUp({other}, 32);
+
+  bool rejected = false;
+  try {
+    engine.warmUp({INSTRUMENT_REGISTRY_SIZE}, 64);
+  } catch (const std::out_of_range &) {
+    rejected = true;
+  }
+  expect(rejected, "Warmup rejects invalid instrument IDs");
+
+  Order buy{1, Side::BUY, OrderType::LIMIT, TEST_PRICE, 1, 0};
+  auto [resting, addTrades] = engine.execute(INSTRUMENT_ID, &buy);
+  expect(resting.status == OrderStatus::ACCEPTED, "Warm book accepts first limit order");
+  cleanupTrades(addTrades);
+
+  Order sell{2, Side::SELL, OrderType::MARKET, 0, 1, 0};
+  auto [empty, emptyTrades] = engine.execute(other, &sell);
+  expect(empty.status == OrderStatus::REJECTED && actualTradeCount(emptyTrades) == 0,
+         "Other warmed book starts empty");
+  cleanupTrades(emptyTrades);
+
+  auto [filled, fillTrades] = engine.execute(INSTRUMENT_ID, &sell);
+  expect(filled.status == OrderStatus::FILLED && actualTradeCount(fillTrades) == 1,
+         "Warmup preserves matching on the correct book");
+  cleanupTrades(fillTrades);
+}
+
 static void testLtpSession() {
   namespace fs = std::filesystem;
   const auto directory = fs::temp_directory_path() /
@@ -818,6 +849,7 @@ static void testLtpSession() {
 
     fs::create_symlink("missing.csv", directory / "ltp_latest.csv");
     MatchingEngine engine(directory);
+    engine.warmUp({0, 1}, 16);
     expect(engine.lastTradedPrice(0) == 1000 && engine.lastTradedPrice(1) == 1001,
            "LTP: falls back to the seed when the latest snapshot is absent");
 
@@ -923,6 +955,7 @@ int main() {
   testValidInstrumentRouting();
   testWrongInstrumentCancel();
   testInvalidReplaceKeepsOriginal();
+  testWarmUp();
   testLtpSession();
 
   std::cout << "\n========================================\n";

@@ -401,7 +401,26 @@ make sims/sim4
 ./bin/sims/sim4 20261212 data/ltp
 ```
 
+## Matching Engine Warmup
+
+Before trading, call `MatchingEngine::warmUp(activeInstruments, expectedLiveOrders)`
+to allocate empty books for the selected instruments and reserve the live-order
+index. `expectedLiveOrders` is the total expected simultaneously across all
+books. The index can still grow if live orders exceed the reserved capacity.
+`sim4` warms its eight configured instruments and reserves for half its event
+budget before starting the timed loop.
+
+To measure the first orders, index growth, and order book teardown locally, run
+the [warmup benchmark](benchmarks/warmup.cpp).
+
+```sh
+make benchmarks/warmup
+./bin/benchmarks/warmup
+```
+
 ## Matching Engine Benchmark
+
+See the [performance record](docs/performance.md) for reproducible comparisons, profiling results, and observed regressions.
 
 The matching engine has been benchmarked with 10M operations using the current `std::list + iterator` implementation.
 

@@ -7,7 +7,8 @@
 #include "utils/time.hpp"
 #include <filesystem>
 #include <iostream>
-#include <map>
+#include <memory>
+#include <unordered_map>
 #include <vector>
 
 using Instrument = uint16_t;
@@ -20,16 +21,16 @@ class MatchingEngine {
   std::array<uint64_t, INSTRUMENT_REGISTRY_SIZE> lastTradedPrices{};
 
   // For each symbol, we have an order book
-  std::array<OrderBook *, INSTRUMENT_REGISTRY_SIZE> orderBooks{};
+  std::array<std::unique_ptr<OrderBook>, INSTRUMENT_REGISTRY_SIZE> orderBooks{};
 
-  // std::array<Instrument, INSTRUMENT_REGISTRY_SIZE> remOrders;
-  std::unordered_map<uint64_t, OrderLocation> orderIdx; // orderId -> price
+  std::unordered_map<uint64_t, OrderLocation> orderIdx;
 
   bool validPrice(uint64_t price) const {
     return price >= startPrice - MAX_PRICE_RANGE &&
            price <= startPrice + MAX_PRICE_RANGE;
   }
 
+  OrderBook &ensureBook(Instrument symbol);
   Order *removeOrder(const Instrument &symbol, uint64_t orderId);
 
 public:
@@ -37,6 +38,10 @@ public:
   MatchingEngine() = default;
   explicit MatchingEngine(const std::filesystem::path &ltpDirectory);
   ~MatchingEngine() = default;
+
+  // Run before trading. expectedLiveOrders is the total across active books.
+  void warmUp(const std::vector<Instrument> &activeInstruments,
+              size_t expectedLiveOrders);
 
   uint64_t lastTradedPrice(Instrument symbol) const {
     return lastTradedPrices.at(symbol);

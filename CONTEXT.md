@@ -19,6 +19,7 @@ SIMX is a C++17 simulated exchange with a low-latency, price-time priority match
 - Bids match highest price first and asks lowest price first, with FIFO at each level. Executions use the resting order's price. Limit remainders can rest. Market remainders expire immediately.
 - Order IDs must be unique among live orders. Cancel and replace look up the instrument before unlinking. An out-of-range replacement preserves the resting order. An accepted replacement re-enters matching and requeues any resting remainder.
 - The engine borrows `Order*` while an order rests. Callers manage order lifetime and delete returned `Trade*` objects. The current trade vector can carry a null marker for unfilled quantity.
+- Before trading, `warmUp()` allocates books for selected symbols and reserves the live-order index for a total expected order count. The engine frees its books and price levels at teardown.
 - One caller owns engine mutation during a session. The path-taking constructor loads `ltp_latest.csv`, then a local `ltp_seed.csv` if the latest file is unavailable. Missing prices start at zero and produce a startup warning. Only executions update LTP during trading.
 - Call `saveClosingPrices()` after the final order. It writes `YYYYMMDD.csv` and makes `ltp_latest.csv` a relative symlink to that snapshot. Instruments without a trade carry forward their opening LTP. A same-day close replaces the same dated snapshot.
 

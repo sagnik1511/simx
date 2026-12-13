@@ -17,3 +17,8 @@ The [standalone cube](assets/brand/cube.svg), [wordmark](assets/brand/wordmark.s
 and [favicon](assets/brand/favicon.svg) are SVG assets. The cube on the
 documentation home makes one full turn on load. If reduced motion is enabled,
 it stays still.
+
+## Tech-stack artwork
+
+[Light tech-stack banner](assets/brand/stack-light.svg) ·
+[Dark tech-stack banner](assets/brand/stack-dark.svg)

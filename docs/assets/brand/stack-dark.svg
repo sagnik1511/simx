@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="210" viewBox="0 0 768 210"
+     role="img" aria-labelledby="title desc">
+  <title id="title">SIMX tech stack</title>
+  <desc id="desc">C++17, POSIX shared memory, TCP, Python 3.12, FastAPI, Uvicorn, PostgreSQL, GNU Make, Zensical, and Docker.</desc>
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#081525"/>
+      <stop offset="1" stop-color="#102944"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="768" height="210" rx="18"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="768" height="210" fill="url(#surface)"/>
+    <path d="M650 0h118v210H500z" fill="#48deff" opacity=".045"/>
+    <path d="M693 0 543 210M737 0 587 210M781 0 631 210M825 0 675 210"
+          fill="none" stroke="#48deff" opacity=".11"/>
+    <path d="M32 27h30" stroke="#48deff" stroke-width="3" stroke-linecap="round"/>
+    <path d="M256 82v101M496 82v101" stroke="#324b66"/>
+    <g font-family="system-ui, sans-serif">
+      <text x="32" y="58" fill="#f4f7fc" font-size="27" font-weight="750">SIMX tech stack</text>
+      <g fill="#48deff" font-size="13" font-weight="750" letter-spacing="1.4">
+        <text x="32" y="94">EXCHANGE</text>
+        <text x="278" y="94">DATA SERVICES</text>
+        <text x="519" y="94">BUILD AND DOCS</text>
+      </g>
+      <g fill="#f4f7fc" font-size="23" font-weight="650">
+        <text x="32" y="125">C++17</text>
+        <text x="278" y="125">Python 3.12</text>
+        <text x="519" y="125">GNU Make</text>
+      </g>
+      <g fill="#c6d4e6" font-size="19" font-weight="500">
+        <text x="32" y="154">POSIX SHM · TCP</text>
+        <text x="278" y="154">FastAPI · Uvicorn</text>
+        <text x="278" y="178">PostgreSQL</text>
+        <text x="519" y="154">Zensical</text>
+        <text x="519" y="178">Docker</text>
+      </g>
+    </g>
+  </g>
+</svg>

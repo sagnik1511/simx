@@ -5,696 +5,87 @@
   </picture>
 </h1>
 
-SIMX is a C++ exchange simulator with a price-time matching engine, private
-TCP orders, and a separate sequenced public feed. It supports multiple
-partitions with distinct contracts and serves reference, account, and
-historical data through FastAPI and PostgreSQL.
+SIMX is a low-latency exchange simulator for trading systems and market
+research. Run a single matching partition or assign different instruments
+to independent partitions. Clients can place and manage orders, subscribe
+to live market data, and query account and historical data.
 
-- [Run a local partition](docs/quickstart.md)
-- [Run configured partitions and REST](docs/partition-services.md)
-- [Set up PostgreSQL history and replay](docs/postgres-history.md)
-- [See current performance by service and setup](docs/performance.md)
-- [Run benchmarks and inspect experiment history](docs/optimizations.md)
-- [Brand assets](docs/branding.md)
+[Quickstart](docs/quickstart.md) · [Client API](docs/api-reference.md) ·
+[Architecture](docs/architecture.md) · [Documentation site](https://sagnik1511.github.io/simx/)
 
-## Vision
-The long-term goal of SIMX is to create a simulated exchange where multiple RL agents can participate in the same market.
+## Features
 
-Instead of:
-
-```text
-Market Data
-↓
-RL Agent
-↓
-Action
-↓
-Reward
-```
-SIMX aims for:
-
-```text
-                    ┌──────────────┐
-                    │   RL Agent   │
-                    └──────┬───────┘
-                           │
-                        Orders
-                           │
-                           ▼
-┌──────────────┐     ┌───────────────┐     ┌──────────────┐
-│   RL Agent   │────▶│               │◀────│   RL Agent   │
-└──────────────┘     │    SIMX       │     └──────────────┘
-                     │   Exchange    │
-┌──────────────┐     │               │
-│ Market Flow  │────▶│ Order Book +  │
-└──────────────┘     │ MatchingEngine │
-                     └───────┬───────┘
-                             │
-                       Trades / State
-                             │
-                             ▼
-                    ┌──────────────────┐
-                    │ Agent Observations│
-                    │    + Rewards      │
-                    └──────────────────┘
-```
-The market itself becomes part of the environment.
-
-Agents do not simply predict a price.
-
-They ****participate in the market****.
-
----
-## Project Goals
-SIMX is being developed around several goals:
-
-- Build a realistic exchange simulation
-- Implement a low-latency matching engine
-- Maintain a proper central limit order book
-- Support multiple market participants
-- Allow agents to submit and manage orders
-- Allow market participants to interact with each other
-- Generate trades and market state from actual order flow
-- Provide an environment suitable for reinforcement learning
-- Study emergent market behavior
-- Benchmark exchange performance under large workloads
-
----
-## Current Status
-### Services in the local stack
-
-| Service | Role |
+| Area | What SIMX supports |
 | --- | --- |
-| [TCP order gateway](docs/order-gateway.md) | Authenticates participants, accepts orders, and returns private replies. |
-| [Matching worker](docs/matching-gateway.md) | Runs one C++ price-time order book engine per partition and exchanges commands and results with the gateway over shared memory. |
-| [Public market data distributor](docs/market-data.md) | Streams sequenced trades and quotes over TCP, with quote snapshots for recovery. |
-| [Partition launcher](docs/partition-services.md) | Starts the gateway, worker, and distributor for each configured set of contracts. |
-| [PostgreSQL history ingester](docs/postgres-history.md) | Replays native partition journals into the reference, back-office, and market-data databases. |
-| [FastAPI REST service](docs/partition-services.md#reference-api) | Serves contract routing, LTP and traded totals, and authenticated account activity from PostgreSQL. |
+| [Matching](docs/matchingEngine.md) | Price-time priority, limit and market orders, partial fills, cancels, and replaces. |
+| [Order entry](docs/api-reference.md) | Authenticated TCP with private replies, plus direct shared-memory access for trusted co-located processes. |
+| [Market data](docs/market-data.md) | Separate TCP streams for sequenced trades and best bid and ask quotes, with quote snapshots for recovery. |
+| [Partitions and accounts](docs/partition-services.md) | Instrument routing, session prices and traded totals, and authenticated account positions. |
+| [History](docs/postgres-history.md) | Journal ingestion and replay for orders, executions, trades, and quotes. |
+| [Simulation](sims/sim4.cpp) | Synthetic multi-instrument order flow with opening and closing last-traded prices. |
 
-The matching engine currently supports:
+REST serves reference, account, and historical reads. Clients submit New,
+Cancel, and Replace over TCP or shared memory.
 
-- Limit orders
-- Market orders
-- Buy/Sell sides
-- Price-time priority
-- FIFO execution
-- Partial fills
-- Full fills
-- Order cancellation
-- Order modification
-- Trade generation
-- Price-level management
-- Direct order lookup
-- Large order-book simulation
+## Tech stack
 
-The current matching-engine documentation is maintained separately in:
+[![C++17 matching engine](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white)](docs/matchingEngine.md)
+[![GNU Make build](https://img.shields.io/badge/GNU_Make-build-4D5A68?logo=gnu&logoColor=white)](Makefile)
+[![POSIX shared memory and TCP](https://img.shields.io/badge/POSIX-SHM_and_TCP-435878)](docs/api-colo.md)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](requirements-rest.txt)
+[![FastAPI REST service](https://img.shields.io/badge/FastAPI-REST-00796B?logo=fastapi&logoColor=white)](docs/api-rest-tcp.md)
+[![PostgreSQL history](https://img.shields.io/badge/PostgreSQL-history-336791?logo=postgresql&logoColor=white)](docs/postgres-history.md)
+[![Zensical documentation](https://img.shields.io/badge/Zensical-docs-526CFE)](zensical.toml)
+[![Docker optional development environment](https://img.shields.io/badge/Docker-optional-146CA6?logo=docker&logoColor=white)](docker-compose.yaml)
 
-```text
-docs/
-└── matchingEngine.md
-```
+| Layer | Technologies |
+| --- | --- |
+| Matching and exchange services | C++17, GNU Make |
+| Order and market data transport | POSIX shared memory, Unix domain sockets, TCP |
+| Partition setup and data API | Python 3.12, FastAPI, Uvicorn, psycopg |
+| Storage | Native partition journals and PostgreSQL for reference, back-office, and market data |
+| Documentation | Zensical, GitHub Actions, GitHub Pages |
+| Optional Linux development environment | Docker and Docker Compose |
 
----
+Dependency pins are in [requirements-rest.txt](requirements-rest.txt) and
+[requirements-docs.txt](requirements-docs.txt).
 
-## High-Level Architecture
+## Getting started
 
-The intended SIMX architecture is:
-
-```text
-                         SIMX
-                          │
-             ┌────────────┴────────────┐
-             │                         │
-         EXCHANGE                  MARKET
-             │                         │
-     ┌───────┴────────┐          Market Flow
-     │                │               │
-Order Management   Matching           │
-     │              Engine            │
-     │                │               │
-     └────────┬───────┘               │
-              │                       │
-              └───────────┬───────────┘
-                          │
-                    Order Book
-                          │
-                       Trades
-                          │
-              ┌───────────┴───────────┐
-              │                       │
-          RL Agents             Market Participants
-              │                       │
-              └───────────┬───────────┘
-                          │
-                       Rewards
-```
----
-## Core Components
-### 1. Exchange
-The exchange is responsible for enforcing the rules of the simulated market.
-
-Responsibilities include:
-
-- Order submission
-- Order validation
-- Order cancellation
-- Order modification
-- Matching
-- Trade generation
-- Order-book maintenance
-- Market-state generation
-
-The exchange should behave deterministically given the same sequence of events.
-
----
-### 2. Matching Engine
-The matching engine is the latency-sensitive core of SIMX.
-
-It maintains:
-
-```text
-BUY BOOK
-   │
-   ├── Price Levels
-   │      └── FIFO Orders
-   │
-SELL BOOK
-   │
-   ├── Price Levels
-   │      └── FIFO Orders
-```
-The current implementation uses:
-
-| Component | Data Structure |
-|---|---|
-| Price levels | `std::array` |
-| Active buy prices | `std::set<uint64_t>` |
-| Active sell prices | `std::set<uint64_t>` |
-| Orders at price | `std::list<Order *>` |
-| Order lookup | `std::unordered_map` |
-| Order location | Stored `std::list` iterator |
-| Price representation | `uint64_t` |
-
-The design is intended to provide:
-
-- Fast price-level access
-- Fast best-bid/best-ask lookup
-- FIFO execution
-- O(1) order removal once the order location is known
-
-See:
-
-```text
-docs/matchingEngine.md
-```
-for detailed matching-engine design and benchmarks.
-
----
-### 3. Market Simulation
-The market simulation provides activity around the agents.
-
-It can generate:
-
-- Passive limit orders
-- Aggressive limit orders
-- Market orders
-- Cancellations
-- Modifications
-- Price movement
-- Background liquidity
-- External market participants
-
-The purpose is not simply to replay a fixed price series.
-
-The eventual objective is to allow market behavior to emerge from the interaction between participants.
-
----
-### 4. RL Agents
-RL agents will interact with SIMX through the exchange interface.
-
-An agent may eventually be able to:
-
-```text
-BUY
-SELL
-CANCEL
-MODIFY
-MARKET BUY
-MARKET SELL
-HOLD
-```
-An agent receives observations describing the current market and submits actions to the exchange.
-
-A simplified interaction loop is:
-
-```text
-Observation
-     │
-     ▼
- RL Agent
-     │
-     ▼
-  Action
-     │
-     ▼
- SIMX Exchange
-     │
-     ├── Validate
-     ├── Match
-     ├── Update Book
-     └── Generate Trades
-     │
-     ▼
- New Market State
-     │
-     ▼
- Reward
-     │
-     └───────────────► RL Agent
-```
----
-## Multi-Agent Market
-The long-term objective is to support multiple agents simultaneously.
-
-For example:
-
-```text
-             ┌───────────┐
-             │  Agent A  │
-             └─────┬─────┘
-                   │
-             ┌─────▼─────┐
-             │           │
-┌────────────┤   SIMX    ├────────────┐
-│            │ Exchange  │            │
-│            │           │            │
-│            └─────┬─────┘            │
-│                  │                  │
-▼                  ▼                  ▼
-Agent B          Agent C          Agent D
-```
-All agents interact with the same market.
-
-Therefore an agent's actions can affect:
-
-- Available liquidity
-- Execution prices
-- Spread
-- Market depth
-- Inventory
-- Volatility
-- Other agents' opportunities
-
-This is fundamentally different from an environment where agents independently act on a historical price series.
-
----
-## Market Interaction
-SIMX is intended to model the market as an interaction between participants.
-
-A simplified market can contain:
-
-```text
-RL Agents
-    +
-Market Makers
-    +
-Noise Traders
-    +
-Background Order Flow
-    +
-External Market Data
-```
-These participants collectively generate the order flow observed by the exchange.
-
-The matching engine then determines which orders execute.
-
----
-## Exchange State
-The exchange maintains state such as:
-
-```text
-Order Book
-    │
-    ├── Best Bid
-    ├── Best Ask
-    ├── Bid Depth
-    ├── Ask Depth
-    ├── Spread
-    └── Price Levels
-```
-Trade state includes:
-
-```text
-Trades
-    │
-    ├── Price
-    ├── Quantity
-    ├── Timestamp
-    ├── Buy Order
-    └── Sell Order
-```
-Agent state can eventually include:
-
-```text
-Portfolio
-    │
-    ├── Cash
-    ├── Inventory
-    ├── Unrealized PnL
-    ├── Realized PnL
-    └── Open Orders
-```
----
-## Performance Philosophy
-SIMX is intended to support potentially large numbers of market events and agents.
-
-The matching engine therefore follows a simple principle:
-
-> ****Keep the critical path simple and optimize based on measurement.****
-
-Avoid unnecessary abstraction inside latency-sensitive code.
-
-Performance should be evaluated using:
-
-- Latency
-- P50
-- P95
-- P99
-- P99.9
-- Throughput
-- Memory usage
-- Large-book behavior
-
-For the larger SIMX environment, another important metric will eventually become:
-
-```text
-Environment steps / second
-```
-because RL training may require millions or billions of exchange interactions.
-
----
-## Documentation
-
-Read the [documentation home](docs/index.md), [single-partition architecture](docs/architecture.md),
-and [local quickstart](docs/quickstart.md). Build and preview the Zensical site
-from the repository root.
+From the repository root, build the native services and run the matching
+engine tests. You need a C++17 compiler and GNU Make.
 
 ```sh
-python3 -m venv .venv-docs
-.venv-docs/bin/python -m pip install -r requirements-docs.txt
-.venv-docs/bin/zensical build --clean
-.venv-docs/bin/zensical serve
+make
+make run-test
 ```
 
-The [docs workflow](.github/workflows/docs.yml) builds and publishes the
-generated `site/` to GitHub Pages on pushes to `main`. In the
-[repository Pages settings](https://github.com/sagnik1511/simx/settings/pages),
-set **Build and deployment → Source** to **GitHub Actions**. After the first
-successful deployment, open the [SIMX docs](https://sagnik1511.github.io/simx/).
+- [Run a local exchange](docs/quickstart.md) to start one partition, log in, and submit a limit order.
+- [Use the client API](docs/api-reference.md) for co-located C++ and REST/TCP examples that submit, replace, and cancel an order.
+- [Run configured partitions and REST](docs/partition-services.md) for contract discovery, account data, and PostgreSQL-backed history.
 
-## Local Order Transport
+To run the synthetic simulator, use `make run-sims/sim4`. Its local data
+and closing snapshots are written under the Git-ignored `data/` directory.
 
-The [SHM order transport](docs/order-shm.md) sends New, Cancel, and Replace
-commands between local processes. The [TCP gateway](docs/order-gateway.md)
-feeds the ring from multiple clients. The [matching gateway](docs/matching-gateway.md)
-consumes commands, calls the engine, and publishes private results and public
-trades and quotes on separate rings. The TCP gateway can return the results
-to the originating client sessions. The [public TCP distributor](docs/market-data.md)
-serves sequenced trades and quotes with snapshot recovery for one matching
-partition. Run `make run-market-data-test` for public feed coverage.
-Run `make run-matching-gateway-test` for the complete path, or
-`make run-shm-test run-gateway-test` for transport tests.
+## Performance
 
-## Opening and Closing Prices
+See [current performance](docs/performance.md) for measured latency,
+throughput, and reproduction commands. The
+[optimization history](docs/optimizations.md) records before-and-after tests
+and profiles.
 
-The multi-instrument simulator loads integer last traded prices from
-`data/ltp/ltp_latest.csv`, falling back to a local `data/ltp/ltp_seed.csv`.
-Both files live in the Git-ignored `data/` directory, which the simulator
-creates as needed. The CSV uses a `symbol,price` header. If neither file
-exists, every instrument starts at zero. Instruments omitted from the CSV
-also start at zero. SIMX logs a startup warning when it defaults missing prices
-to zero. The order books start empty.
+## Repository layout
 
-Run a simulated trading session from the checkout root.
+| Path | Contents |
+| --- | --- |
+| `simx/` | Matching engine, native transport, snapshots, and journal writer |
+| `apps/` | Matching worker, order gateway, and market data distributor |
+| `services/` | Partition launcher, REST API, ingestion, and SQL schemas |
+| `sims/` | Synthetic market simulators |
+| `tests/` and `benchmarks/` | Correctness checks, workloads, and performance tests |
+| `docs/` | Guides, API reference, diagrams, and [brand assets](docs/branding.md) |
 
-```sh
-make run-sims/sim4
-```
+## Project status
 
-On normal completion, the session writes `data/ltp/YYYYMMDD.csv` and updates
-`ltp_latest.csv` to point to it. Instruments with no trades carry forward
-their opening price. A second close for the same date replaces that day's
-snapshot. The simulator uses the local calendar date by default. To supply
-a trading date and a separate LTP directory, build and run it directly.
-
-```sh
-make sims/sim4
-./bin/sims/sim4 20261212 data/ltp
-```
-
-## Matching Engine Warmup
-
-Before trading, call `MatchingEngine::warmUp(activeInstruments, expectedLiveOrders)`
-to allocate empty books for the selected instruments and reserve the live-order
-index. `expectedLiveOrders` is the total expected simultaneously across all
-books. The index can still grow if live orders exceed the reserved capacity.
-`sim4` warms its eight configured instruments and reserves for half its event
-budget before starting the timed loop.
-
-To measure the first orders, index growth, and order book teardown locally, run
-the [warmup benchmark](benchmarks/warmup.cpp).
-
-```sh
-make benchmarks/warmup
-./bin/benchmarks/warmup
-```
-
-## Matching Engine Benchmark
-
-See [current engine, warmup, and simulator measurements](docs/performance.md#matching-engine-warmup-and-simulation)
-for latency and throughput. The [benchmark history](docs/optimizations.md)
-records comparisons and profiles, and the [engine guide](docs/matchingEngine.md)
-preserves the earlier simulator measurements.
-
-# Why SIMX?
-Traditional trading RL environments often simplify the market into:
-
-```text
-price[t]
-↓
-agent action
-↓
-price[t+1]
-↓
-reward
-```
-SIMX aims to move closer to:
-
-```text
-Agent Action
-↓
-Exchange
-↓
-Order Book
-↓
-Matching
-↓
-Trade
-↓
-Market State
-↓
-Agent Reward
-```
-
-This makes the environment suitable for studying strategies that depend on:
-
-- Liquidity
-- Order-book imbalance
-- Spread
-- Queue position
-- Execution probability
-- Market impact
-- Inventory
-- Adverse selection
-- Order placement
-- Cancellation
-- Timing
-- Competition
-
----
-## Development Principles
-### 1. Measurement over assumptions
-Data structures should be selected based on actual workload measurements.
-
-### 2. Keep the matching path simple
-Avoid unnecessary abstraction in latency-sensitive code.
-
-### 3. Determinism
-Given the same event stream and initial state, the exchange should produce the same result.
-
-### 4. Separation of concerns
-The exchange should remain independent from individual trading strategies.
-
-Agents should interact with the exchange through a well-defined interface.
-
-### 5. Realism where it matters
-The goal is not to perfectly reproduce every detail of a real exchange.
-
-The goal is to capture the market mechanics that materially affect agent behavior.
-
----
-
-## Roadmap
-
-### Matching Engine
-
-- [x] Limit orders
-- [x] Market orders
-- [x] Price-time priority
-- [x] FIFO price levels
-- [x] Partial fills
-- [x] Full fills
-- [x] Cancellation
-- [x] Modification
-- [x] Trade generation
-- [x] Direct order lookup
-- [x] Direct order removal
-- [x] Active price tracking
-- [x] Large-book simulation
-- [x] Performance benchmarking
-- [x] Active-book warmup and live-order index reservation
-- [x] Reusable trade results and pooled order-book and index nodes
-- [x] Opening LTP load and closing snapshot publication
-
-### Exchange
-
-The [quickstart](docs/quickstart.md) runs the single-partition path locally.
-The [partition guide](docs/partition-services.md) covers configured workers
-and the REST layer.
-
-- [x] Live exchange event types for order commands, private results, trades, and quotes
-- [x] Order validation for wire format, instrument, order fields, and cancel/replace ownership
-- [x] Authenticated multi-client TCP gateway and C++ order client
-- [x] Separate shared-memory rings for orders, private results, and public events
-- [x] Private replies routed to the originating TCP session
-- [x] Sequenced public TCP trade and quote feed with quote snapshot recovery
-- [x] End-to-end single-partition tests and [loopback benchmarks](docs/optimizations.md#full-single-partition-loopback-benchmark)
-- [ ] Paced multi-instrument benchmark through the TCP services
-- [x] Configured instrument assignment to independent matching workers, with client routing via REST discovery and partition-local feed sequences
-- [x] Contract reference REST API for LTP, traded quantity, and daily traded value
-- [x] Authenticated REST account view for session fill positions
-- [ ] Benchmark multiple matching partitions under concurrent traffic
-- [ ] Remote vendor connectivity for orders and market data
-- [ ] Persistent account state and cash balances
-- [ ] Opening positions and position carry across sessions
-- [ ] Fees
-- [ ] Risk checks
-- [ ] Market participant abstraction for simulation and agents
-- [x] Partition event journals and PostgreSQL history for orders, fills, and quotes
-- [ ] Recover matching state from a durable event log after a crash
-
-### Market Simulation
-
-- [x] Synthetic order flow with passive and aggressive orders, cancels, and replaces
-- [x] Order lifetime modelling through age-aware cancellation
-- [x] Dynamic volatility regimes and symbol-specific arrival rates
-- [x] Multi-symbol simulation across eight order books in [SIM4](sims/sim4.cpp)
-- [ ] Explicit market-maker participants and strategies
-- [ ] Noise-trader participants
-- [ ] Independent external/background flow sources that submit through the gateway
-
-### RL Environment
-
-- [ ] Agent API
-- [ ] Observation model
-- [ ] Action model
-- [ ] Reward model
-- [ ] Multi-agent environment
-- [ ] Agent inventory management
-- [ ] PnL tracking
-- [ ] Training integration
-- [ ] Parallel environment execution
-
-### Research
-
-- [ ] Multi-agent competition
-- [ ] Emergent market behaviour
-- [ ] Market impact
-- [ ] Liquidity provision strategies
-- [ ] Execution strategies
-- [ ] Market making
-- [ ] Adversarial strategies
-- [ ] Agent specialization
-- [ ] Market stability analysis
-
----
-## Project Structure
-| Path | Responsibility |
-|---|---|
-| `simx/include/`, `simx/src/` | Matching engine, order-book types, instrument registry, and opening and closing prices |
-| `simx/ipc/`, `simx/services/` | Shared-memory transport, TCP gateway, native snapshots, and journal writer |
-| `apps/` | Matching gateway, TCP order gateway, and public distributor entry points |
-| `services/`, `services/sql/` | Partition launcher, PostgreSQL connections and ingestion, SQL schemas, and FastAPI endpoints |
-| `sims/`, `tests/`, `benchmarks/` | Simulators, integration tests, and benchmark drivers |
-| `docs/` | Zensical guides, diagrams, and performance measurements |
-
-From the repository root, `make` builds the native services and reference
-library into `bin/`. Subsequent builds reuse objects whose sources,
-headers, and build flags are unchanged. Use `make BIN_DIR=bin/debug` to
-build independently in another output directory.
-
-Run the PostgreSQL recovery benchmark with Python REST dependencies installed
-and `initdb`, `pg_ctl`, and `createdb` on `PATH`. It uses a disposable
-cluster and loopback sockets.
-
-```sh
-make run-history-battle PYTHON=data/rest-venv/bin/python
-```
-
-## Current Focus
-The immediate focus is the exchange core:
-
-```text
-Order
-↓
-Order Book
-↓
-Matching Engine
-↓
-Trade
-↓
-Market State
-```
-The near-term focus is measuring paced multi-instrument traffic through
-one and several configured partitions. The participant and agent interface
-follows the exchange work.
-
-The eventual target is:
-
-```text
-             SIMX EXCHANGE
-                   │
-       ┌───────────┼───────────┐
-       │           │           │
-    RL Agent    RL Agent    RL Agent
-       │           │           │
-       └───────────┼───────────┘
-                   │
-              Order Flow
-                   │
-                   ▼
-              Order Book
-                   │
-                   ▼
-              Matching
-                   │
-                   ▼
-                Trades
-                   │
-                   ▼
-             New Market State
-                   │
-                   ▼
-              Agent Rewards
-```
+The exchange core and synthetic workloads are available today. A
+multi-agent reinforcement learning environment remains a longer-term goal.

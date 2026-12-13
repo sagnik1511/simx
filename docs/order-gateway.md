@@ -1,5 +1,7 @@
 # TCP order gateway
 
+[REST and TCP client API](api-rest-tcp.md)
+
 [Shared-memory transport](order-shm.md) · [Architecture](architecture.md)
 
 The standalone gateway accepts multiple persistent TCP clients on IPv4

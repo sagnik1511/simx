@@ -11,6 +11,11 @@ nav = [
   { "Home" = "index.md" },
   { "Quickstart" = "quickstart.md" },
   { "Architecture" = "architecture.md" },
+  { "Client API" = [
+    { "Overview" = "api-reference.md" },
+    { "Co-located shared memory" = "api-colo.md" },
+    { "REST and TCP" = "api-rest-tcp.md" },
+  ] },
   { "Services and protocols" = [
     { "Matching engine" = "matchingEngine.md" },
     { "Matching gateway" = "matching-gateway.md" },

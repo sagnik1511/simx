@@ -70,6 +70,10 @@ working. A public subscriber receives an initial quote snapshot and live
 updates. Use the [public feed reader](market-data.md#subscribe-from-python)
 on port 9001 to see that stream.
 
+For a complete order lifecycle and routing reference, see the
+[REST and TCP client API](api-rest-tcp.md). Processes with direct control
+socket access can use the [co-located SHM API](api-colo.md).
+
 ## Verify and stop
 
 ```sh

@@ -22,6 +22,7 @@ and historical data from PostgreSQL when history is configured.
 
 | Guide | What it covers |
 |---|---|
+| [Client API reference](api-reference.md) | Co-located SHM clients, REST discovery, and authenticated TCP order entry |
 | [Architecture](architecture.md) | Order, private reply, and public event paths through one partition |
 | [Partitions and REST](partition-services.md) | Contract assignments, the launcher, reference data, and private accounts |
 | [PostgreSQL history](postgres-history.md) | Schema setup, ingestion, replay, and historical queries |

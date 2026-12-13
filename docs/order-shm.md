@@ -1,5 +1,7 @@
 # Shared-memory order transport
 
+[Co-located client API](api-colo.md)
+
 The local order transport carries New, Cancel, and Replace commands from one
 sender process to one receiver process. It can be built and exercised
 independently of the matching engine.

@@ -10,7 +10,9 @@ matching engine.
 | Client using HTTP for discovery and account data | Look up the contract over REST, then send orders over authenticated TCP to its partition | Read immediate private results on the order socket, subscribe to live quotes and trades on the feed socket, and query ingested account and history data over REST. |
 
 - [Co-located shared-memory API](api-colo.md) covers control socket handoff, native records, and a runnable C++ order cycle.
-- [REST and TCP client API](api-rest-tcp.md) covers HTTP routes, TCP login and wire formats, and a runnable Python order cycle.
+- [TCP order entry](api-rest-tcp.md) covers discovery, login, binary request and response frames, and a runnable Python order cycle.
+- [REST endpoint reference](api-rest.md) lists public and authenticated HTTP requests, response examples, errors, and pagination.
+- [Public TCP feed](market-data.md) covers quote snapshots, trade frames, and sequence gap recovery.
 
 The current FastAPI service serves read-only data. Order entry uses SHM or
 TCP. The [partition routing diagram](partition-services.md) shows how a
@@ -59,7 +61,7 @@ Replace can report the original working quantity when it found the order.
 
 The private response stream carries one result per command processed by
 matching. To see a resting order's later executions, query the
-[authenticated execution history](api-rest-tcp.md#historical-reads) after
+[authenticated execution history](api-rest.md#list-account-executions) after
 ingestion. The public feed reports anonymous trades and quotes.
 
 A successful write confirms transport submission. Wait for the matching

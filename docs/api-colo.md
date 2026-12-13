@@ -65,6 +65,25 @@ false means the result ring is empty at that instant. A full private
 result ring can stall the matching worker. Drain pending results before
 closing the controls when ending a session.
 
+## Order commands
+
+Every command uses the native `OrderCommand` layout. The binary TCP
+layout is documented separately. An example request sequence for ALPHA
+uses instrument ID 0 and a nonzero participant ID assigned to the producer.
+
+| Operation | `action` | Fields to set in addition to the shared identifiers |
+| --- | --- | --- |
+| New limit | `New` | `side = Buy`, `kind = Limit`, `priceTicks = 100`, `quantity = 10` |
+| New market | `New` | `side = Buy`, `kind = Market`, `quantity = 2` |
+| Replace | `Replace` | `orderId` from the New result, `priceTicks = 101`, `quantity = 8` |
+| Cancel | `Cancel` | `orderId` from the New result |
+
+Start from a zero-initialized command and set the fields for the operation.
+For each request, use the matching worker’s
+[private result and rejection codes](api-reference.md#private-result-semantics).
+A return value of false from `trySend` is queue backpressure. A
+`Rejected` result comes from matching after the command was enqueued.
+
 ## Run a C++ order cycle
 
 Build and start a standalone worker in a private temporary directory.
@@ -216,4 +235,4 @@ when the ring is empty, and retry `tryReadQuoteSnapshot` if it returns
 false while the publisher updates its snapshot. Discard live records at or
 below the installed snapshot sequence when resuming. A quote snapshot
 restores the best prices and quantities. For missed trades, query
-[history when configured](api-rest-tcp.md#historical-reads).
+[history when configured](api-rest.md#historical-reads).

@@ -1,6 +1,6 @@
-# REST and TCP client API
+# REST discovery and TCP order entry
 
-[Client API reference](api-reference.md) · [Co-located shared memory](api-colo.md)
+[Client API overview](api-reference.md) · [REST endpoints](api-rest.md) · [Co-located SHM](api-colo.md)
 
 Use HTTP to look up the contract and query account or historical data.
 Send New, Cancel, and Replace over the partition's authenticated TCP order
@@ -27,88 +27,17 @@ so the examples connect from the exchange host.
 
 ## Current REST reads
 
-| Method and path | Auth | Response |
-| --- | --- | --- |
-| `GET /v1/partitions` | Public | Array of partitions with `partition_id`, `symbols`, `order_port`, `feed_port`, and `trading_date`. |
-| `GET /v1/contracts` | Public | Array of contract summaries, ordered by partition and instrument. |
-| `GET /v1/contracts/{symbol}` | Public | One contract summary. Symbol lookup is case-insensitive. |
-| `GET /v1/accounts/me` | Bearer | The authenticated participant's positions across the configured partitions. |
-
-A contract summary includes `symbol`, `instrument_id`, `partition`, and
-`trading_date` as `YYYYMMDD`. The partition object contains the partition
-ID and both TCP ports. The same routing fields are also present at the
-top level. It reports `session_state` as `unavailable`, `open`, or
-`closed` based on ingested lifecycle records. A closed partition's
-routing can still be returned.
-
-| Contract field | Meaning |
-| --- | --- |
-| `ltp` | Last trade price in integer ticks. Before the first trade, this is the session's opening LTP. |
-| `traded_quantity` | Total executed quantity for that contract in the session. |
-| `ttv` | Total traded value. Each execution contributes price in ticks times executed quantity once. |
-| `last_trade_ns` | Last execution time in Unix epoch nanoseconds. Null before the first trade. |
-| `counters_at_limit` | Compatibility field. The PostgreSQL-backed response currently returns false. |
-
-LTP, traded quantity, and traded value are null while the session is
-unavailable. Once open, traded quantity and traded value begin at zero.
-Account responses contain `participant_id`, `trading_date`, `partitions`
-and `positions`. Each position has `partition_id`, `instrument_id`,
-`symbol`, `bought_quantity`, `sold_quantity`, `net_quantity`, and
-`counters_at_limit`. Positions only list instruments with recorded fills
-for that participant.
-
-For private routes send `Authorization: Bearer <token>`, using your
-32-byte participant credential encoded as 64 hexadecimal characters.
-The server identifies the participant from the token. Private reads
-return `Cache-Control: no-store`.
-
-```sh
-# SIMX_TOKEN contains your own 64-digit hex credential.
-curl --fail-with-body -sS -H "Authorization: Bearer $SIMX_TOKEN" \
-  http://127.0.0.1:8000/v1/accounts/me
-```
+See [reference data](api-rest.md#reference-data) for partition and contract
+lookups and [account data](api-rest.md#account-data) for authenticated
+positions. Each endpoint shows its access requirements, request, and
+response.
 
 ## Historical reads
 
-All history routes take a required query parameter `trading_date` in
-`YYYY-MM-DD` form. Historical rows serialize their date in that same form.
-
-| Method and path | Auth | Additional parameters and result |
-| --- | --- | --- |
-| `GET /v1/history/sessions` | Public | Array of sessions with partition ID and opening and closing timestamps. |
-| `GET /v1/history/contracts` | Public | Array of archived symbols, partition and instrument IDs, and opening LTP. |
-| `GET /v1/history/contracts/{symbol}` | Public | One archived contract with opening LTP, last price, traded quantity, traded value, and last trade time. |
-| `GET /v1/history/trades` | Public | Required `symbol`. Optional `after_seq` and `limit`. Rows include `journal_seq`, trade ID, price in ticks, quantity, and event time. |
-| `GET /v1/history/quotes` | Public | Required `symbol`. Optional `after_seq` and `limit`. Rows include `journal_seq`, live feed sequence, best bid and ask prices and quantities, and event time. |
-| `GET /v1/history/accounts/me/orders` | Bearer | Optional `offset` and `limit`. Rows include command and result fields, request/session IDs, and the partition's ingress sequence. |
-| `GET /v1/history/accounts/me/executions` | Bearer | Optional `offset` and `limit`. Rows identify the trade, the participant's order and side, the aggressor ingress sequence, and the executed price and quantity. |
-| `GET /v1/history/accounts/me/positions` | Bearer | Historical bought, sold, and net quantities grouped by partition and instrument. |
-
-`limit` defaults to 100 and accepts 1–1,000. `after_seq` and `offset`
-default to zero and accept nonnegative integers. For trades and quotes,
-pass the last row's `journal_seq` as the next `after_seq`. The server
-applies a strict greater-than filter for that symbol and date. The
-public TCP feed sequence is a different counter. Private history pages
-use row offsets in partition and journal order. For stable paging use a
-closed, fully ingested session.
-
-```sh
-curl --fail-with-body -sS --get http://127.0.0.1:8000/v1/history/trades \
-  --data-urlencode symbol=ALPHA --data-urlencode trading_date=2026-12-13 \
-  --data-urlencode after_seq=0 --data-urlencode limit=100
-```
-
-Read epoch timestamps and large integer identifiers without rounding them
-through JavaScript's `Number` type. Use the private TCP result for live
-order decisions. REST reads from PostgreSQL and can lag the matching engine.
-
-| HTTP status | Meaning |
-| --- | --- |
-| 200 | The read succeeded. A collection can be empty. |
-| 401 | Missing or invalid bearer credential. |
-| 404 | Contract lookup did not find that symbol for the requested day. |
-| 422 | Missing or invalid parameter, for example a missing history date or out-of-range limit. |
-| 503 | History storage is unavailable, or account state is unavailable until every configured partition has opened. |
+See [historical reads](api-rest.md#historical-reads) for trades, quotes,
+sessions, and account events and executions. The REST reference describes
+[authentication](api-rest.md#authentication-and-formats),
+[pagination](api-rest.md#pagination), and [HTTP errors](api-rest.md#http-errors).
 
 ## Authenticate and send orders over TCP
 
@@ -142,6 +71,26 @@ automatically.
 | 32 | 8 | Limit price in ticks for limit New and Replace. Otherwise zero. |
 | 40 | 8 | Quantity for New and Replace. Zero for Cancel. |
 
+### Order operations
+
+An example client has logged in as participant 7 and resolved ALPHA to
+instrument 0. All four commands use version `1`. This table shows the
+values that go into the binary frames. The market buy is a separate New command.
+
+| Operation | Action | Side | Kind | Request ID | Exchange order ID | Price ticks | Quantity |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| New limit buy | 1 | 1 | 1 | 1 | 0 | 100 | 10 |
+| Replace that buy, assuming it received exchange order ID 1 | 3 | 0 | 0 | 2 | 1 | 101 | 8 |
+| Cancel the resting buy | 2 | 0 | 0 | 3 | 1 | 0 | 0 |
+| New market buy | 1 | 1 | 2 | 4 | 0 | 0 | 2 |
+
+Use the exchange order ID returned by matching in Replace or Cancel. Each
+operation must use the authenticated participant and the target instrument.
+By default, an incomplete authentication or order frame expires after five
+seconds and an idle session closes after 60 seconds.
+
+### Order result
+
 Read the entire 54-byte private result and correlate its request ID, action,
 and instrument to your pending command. TCP reads can return partial
 frames or several frames together.
@@ -159,6 +108,13 @@ frames or several frames together.
 | 30 | 8 | Filled quantity |
 | 38 | 8 | Working quantity |
 | 46 | 8 | Response timestamp in Unix epoch nanoseconds |
+
+For a limit order that rests in an empty book, the reply has status
+`Accepted (1)` and reason `None (0)`. It returns the assigned exchange
+order ID, zero filled quantity, and a working quantity equal to the
+submitted quantity. A successful Cancel returns `Cancelled (4)` and
+zero working quantity. A request targeting a missing live order returns
+`Rejected (5)` with reason `UnknownOrder (2)`.
 
 C++ callers can use [`OrderClient`](order-gateway.md#c-client-session).
 Call `login(port, credential)` first. Then use `submit(ClientNewLimitOrder)`,

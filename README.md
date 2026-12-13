@@ -33,7 +33,7 @@ Cancel, and Replace over TCP or shared memory.
 [![GNU Make build](https://img.shields.io/badge/GNU_Make-build-4D5A68?logo=gnu&logoColor=white)](Makefile)
 [![POSIX shared memory and TCP](https://img.shields.io/badge/POSIX-SHM_and_TCP-435878)](docs/api-colo.md)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](requirements-rest.txt)
-[![FastAPI REST service](https://img.shields.io/badge/FastAPI-REST-00796B?logo=fastapi&logoColor=white)](docs/api-rest-tcp.md)
+[![FastAPI REST service](https://img.shields.io/badge/FastAPI-REST-00796B?logo=fastapi&logoColor=white)](docs/api-rest.md)
 [![PostgreSQL history](https://img.shields.io/badge/PostgreSQL-history-336791?logo=postgresql&logoColor=white)](docs/postgres-history.md)
 [![Zensical documentation](https://img.shields.io/badge/Zensical-docs-526CFE)](zensical.toml)
 [![Docker optional development environment](https://img.shields.io/badge/Docker-optional-146CA6?logo=docker&logoColor=white)](docker-compose.yaml)

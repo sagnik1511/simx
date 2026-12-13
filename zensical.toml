@@ -14,7 +14,8 @@ nav = [
   { "Client API" = [
     { "Overview" = "api-reference.md" },
     { "Co-located shared memory" = "api-colo.md" },
-    { "REST and TCP" = "api-rest-tcp.md" },
+    { "REST discovery and TCP order entry" = "api-rest-tcp.md" },
+    { "REST endpoint reference" = "api-rest.md" },
   ] },
   { "Services and protocols" = [
     { "Matching engine" = "matchingEngine.md" },

@@ -27,10 +27,18 @@ only. It conveys no order acceptance or execution outcome.
 
 The ring has 1,024 slots of 64 bytes. Each record contains a request ID, an
 exchange order ID, participant and instrument IDs, integer price ticks and
-quantity, the order action, and optional ingress sequence and gateway receive time in nanoseconds. New uses side and order kind. Cancel and
-Replace identify a live order by its exchange order ID. Keep unused fields
-zero. The transport preserves the fields verbatim. Order validation belongs
-to the application consuming the record.
+quantity, the order action, and optional ingress sequence and gateway receive
+time in nanoseconds. New uses side and order kind. Cancel and Replace identify
+a live order by its exchange order ID. Keep unused wire fields zero. The
+transport preserves the SHM fields verbatim.
+
+The order ring also carries the partition's roster, initialized before
+descriptor handoff. On successful login the TCP gateway caches the participant's
+16-bit slot and stamps it onto each command. A configured matching worker
+requires the slot to identify the command's participant and uses it to update
+account rows on fills. The standalone worker accepts commands with the default
+unset slot. The order ring uses SHM ABI version 4. Restart both order processes
+together when upgrading.
 
 ```cpp
 #include "simx/include/ipc/orderChannel.hpp"

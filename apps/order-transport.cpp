@@ -187,8 +187,13 @@ void gateway(const char *path, std::string_view portText, const char *credential
   auto channel = receiveOrderChannel(peer.get());
   OpenSocket listener(openOrderListener(port));
   std::cout << "Listening on 127.0.0.1:" << port << std::endl;
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+  runShardedOrderGateway(listener.get(), peer.get(), channel, credentials, *responses,
+                         responsePeer->get());
+#else
   runOrderGateway(listener.get(), peer.get(), channel, credentials, {},
                   responses ? &*responses : nullptr, responsePeer ? responsePeer->get() : -1);
+#endif
 }
 
 } // namespace
@@ -196,11 +201,19 @@ void gateway(const char *path, std::string_view portText, const char *credential
 int main(int argc, char **argv) try {
   if (argc == 3 && std::string_view(argv[1]) == "receive") {
     receiveOrders(argv[2]);
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+  } else if (argc == 6 && std::string_view(argv[1]) == "gateway") {
+#else
   } else if ((argc == 5 || argc == 6) && std::string_view(argv[1]) == "gateway") {
+#endif
     gateway(argv[2], argv[3], argv[4], argc == 6 ? argv[5] : nullptr);
   } else {
     std::cerr << "Usage: " << argv[0] << " receive CONTROL_SOCKET\n"
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+              << "       " << argv[0] << " gateway CONTROL_SOCKET TCP_PORT CREDENTIALS_FILE RESPONSE_SOCKET\n";
+#else
               << "       " << argv[0] << " gateway CONTROL_SOCKET TCP_PORT CREDENTIALS_FILE [RESPONSE_SOCKET]\n";
+#endif
     return 1;
   }
 } catch (const std::exception &error) {

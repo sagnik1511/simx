@@ -19,6 +19,12 @@
 #include <utility>
 #include <vector>
 
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+#include <atomic>
+#include <future>
+#include <thread>
+#endif
+
 namespace simx::ipc {
 namespace {
 
@@ -27,7 +33,11 @@ using Clock = std::chrono::steady_clock;
 constexpr std::uint8_t wireVersion = 1;
 constexpr std::size_t frameSize = OrderFrame{}.size();
 constexpr std::size_t commandsPerTurn = 8;
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+constexpr std::size_t acceptsPerTurn = 1;
+#else
 constexpr std::size_t acceptsPerTurn = 16;
+#endif
 constexpr short socketEvents = POLLIN | POLLHUP | POLLERR | POLLNVAL;
 
 [[noreturn]] void socketError(const char *operation) {
@@ -152,6 +162,7 @@ struct Client {
   std::size_t consumed = 0;
   std::uint32_t participantId = 0;
   std::uint32_t sessionId;
+  ParticipantSlot participantSlot = invalidParticipantSlot;
   std::unique_ptr<ReplyQueue> replies;
   std::uint8_t loginReply = 0;
   bool closed = false;
@@ -650,10 +661,38 @@ int openOrderListener(std::uint16_t port) {
   return listener.release();
 }
 
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+namespace {
+
+constexpr std::uint32_t shardBit = std::uint32_t{1} << 31;
+using ClientCounts = std::array<std::atomic<std::size_t>, 2>;
+
+bool socketWorkerClosed(const pollfd &control) {
+  if (!(control.revents & socketEvents)) {
+    return false;
+  }
+  if (control.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+    return true;
+  }
+  std::array<char, 64> bytes;
+  ssize_t received;
+  do {
+    received = recv(control.fd, bytes.data(), bytes.size(), MSG_DONTWAIT);
+  } while (received < 0 && errno == EINTR);
+  return received == 0 || (received < 0 && errno != EAGAIN && errno != EWOULDBLOCK);
+}
+
+void runSocketLoop(int listener, int control, OrderChannel &channel,
+                   const std::vector<ParticipantCredential> &credentials,
+                   const GatewayOptions &options, OrderResponseChannel *responses,
+                   int responseControl, const OrderChannel &roster,
+                   ClientCounts &counts, std::size_t shard, std::atomic<bool> &replyWake) {
+#else
 void runOrderGateway(int listener, int control, OrderChannel &channel,
                      const std::vector<ParticipantCredential> &credentials,
                      const GatewayOptions &options, OrderResponseChannel *responses,
                      int responseControl) {
+#endif
   if (options.maxClients == 0 || options.idleTimeout.count() <= 0 ||
       options.partialFrameTimeout.count() <= 0 || options.acceptBackoff.count() <= 0 ||
       credentials.empty()) {
@@ -686,20 +725,18 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
   std::size_t firstClient = 0;
   auto acceptAfter = Clock::time_point::min();
   auto clientDeadline = Clock::time_point::max();
-
-  for (;;) {
-    const auto now = Clock::now();
-    if (now >= clientDeadline) {
-      clients.erase(std::remove_if(clients.begin(), clients.end(), [&](const Client &client) {
-                      return client.deadline(options) <= now;
-                    }), clients.end());
-      firstClient = clients.empty() ? 0 : firstClient % clients.size();
-      clientDeadline = Clock::time_point::max();
-      for (const auto &client : clients) {
-        clientDeadline = std::min(clientDeadline, client.deadline(options));
-      }
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+  std::size_t lastClientCount = 0;
+  auto publishClientCount = [&] {
+    if (clients.size() != lastClientCount) {
+      lastClientCount = clients.size();
+      counts[shard].store(lastClientCount, std::memory_order_relaxed);
     }
+  };
+#endif
 
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+  auto drainReplies = [&] {
     if (responses && outstanding != 0) {
       OrderResult result;
       for (std::size_t i = 0; i < commandsPerTurn * 8 && outstanding != 0 &&
@@ -713,10 +750,50 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
         }
       }
     }
+  };
+#endif
+  for (;;) {
+    const auto now = Clock::now();
+    if (now >= clientDeadline) {
+      clients.erase(std::remove_if(clients.begin(), clients.end(), [&](const Client &client) {
+                      return client.deadline(options) <= now;
+                    }), clients.end());
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+      publishClientCount();
+#endif
+      firstClient = clients.empty() ? 0 : firstClient % clients.size();
+      clientDeadline = Clock::time_point::max();
+      for (const auto &client : clients) {
+        clientDeadline = std::min(clientDeadline, client.deadline(options));
+      }
+    }
+
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+    drainReplies();
+#else
+    if (responses && outstanding != 0) {
+      OrderResult result;
+      for (std::size_t i = 0; i < commandsPerTurn * 8 && outstanding != 0 &&
+           responses->tryReceive(result); ++i) {
+        --outstanding;
+        const auto client = std::lower_bound(clients.begin(), clients.end(), result.sessionId,
+            [](const Client &entry, std::uint32_t id) { return entry.sessionId < id; });
+        if (client != clients.end() && client->sessionId == result.sessionId &&
+            client->participantId == result.participantId && !client->closed) {
+          client->enqueueReply(result);
+        }
+      }
+    }
+#endif
 
     if (pending) {
       pollfd peers[]{{control, POLLIN, 0}, {responseControl, POLLIN, 0}};
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+      waitForEvents(peers, 2, 0);
+      if (socketWorkerClosed(peers[0]) || peers[1].revents != 0) {
+#else
       if (waitForEvents(peers, 2, 0) != 0) {
+#endif
         return;
       }
       if (!channel.trySend(*pending)) {
@@ -742,12 +819,28 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
     const auto nextWake = connectionAvailable && !accepting
                               ? std::min(acceptAfter, clientDeadline)
                               : clientDeadline;
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+    bool busy = clientWorkPending || outstanding != 0;
+    if (!clientWorkPending && outstanding != 0) {
+      replyWake.exchange(true, std::memory_order_acq_rel);
+      const auto requested = outstanding;
+      drainReplies();
+      busy = outstanding != requested;
+    }
+    const int readyCount = waitForEvents(events.data(), static_cast<nfds_t>(events.size()),
+                                        busy ? 0 : waitTimeout(nextWake, now));
+#else
     const int readyCount = waitForEvents(events.data(), static_cast<nfds_t>(events.size()),
                                         (clientWorkPending || outstanding != 0) ? 0 : waitTimeout(nextWake, now));
+#endif
     if (readyCount == 0 && !clientWorkPending) {
       continue;
     }
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+    if (socketWorkerClosed(events[0]) || (events[2].revents & socketEvents)) {
+#else
     if ((events[0].revents | events[2].revents) & socketEvents) {
+#endif
       return;
     }
     if (events[1].revents & (POLLHUP | POLLERR | POLLNVAL)) {
@@ -789,6 +882,13 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
         client.consumed += frameSize;
         if (client.participantId == 0) {
           client.participantId = authenticate(frame, participants);
+          if (client.participantId != 0) {
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+            client.participantSlot = findParticipantSlot(roster, client.participantId);
+#else
+            client.participantSlot = findParticipantSlot(channel, client.participantId);
+#endif
+          }
           client.loginReply = static_cast<std::uint8_t>(
               client.participantId == 0 ? LoginResponseType::Reject : LoginResponseType::Ack);
           if (!client.flushLoginReply()) {
@@ -803,7 +903,7 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
           client.closed = true;
           break;
         }
-        command.participantId = client.participantId;
+        command.participantSlot = client.participantSlot;
         command.ingressSequence = ++sequence;
         command.sessionId = client.sessionId;
         outstanding += responses != nullptr;
@@ -827,15 +927,33 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
                   clients.end());
     firstClient = clients.empty() ? 0 : firstClient % clients.size();
 
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+    publishClientCount();
+    if (!pending && (events[1].revents & POLLIN) &&
+        clients.size() <= counts[1 - shard].load(std::memory_order_relaxed)) {
+      if (lastSessionId >= shardBit - 1) {
+        throw std::overflow_error("TCP shard session IDs exhausted");
+      }
+      if (!acceptClients(listener, clients, options.maxClients, lastSessionId, responses != nullptr)) {
+        acceptAfter = Clock::now() + options.acceptBackoff;
+      }
+      publishClientCount();
+    }
+#else
     if (!pending && (events[1].revents & POLLIN) &&
         !acceptClients(listener, clients, options.maxClients, lastSessionId, responses != nullptr)) {
       acceptAfter = Clock::now() + options.acceptBackoff;
     }
+#endif
     clientDeadline = Clock::time_point::max();
     for (const auto &client : clients) {
       clientDeadline = std::min(clientDeadline, client.deadline(options));
     }
   }
 }
+
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+#include "shardedGateway.inc"
+#endif
 
 } // namespace simx::ipc

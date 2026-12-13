@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 323" role="img" aria-labelledby="title desc">
+  <title id="title">Replace re-enters matching</title>
+  <desc id="desc">The engine validates the price and looks up the order on the requested instrument before unlinking. On rejection the original order stays where it was. On success it unlinks the original, changes price and size on the same order ID and matches again. A resting remainder goes to the back of its price level even on a same-price size reduction.</desc>
+  <style>
+    :root {
+      --canvas: #fff4df;
+      --surface: #fffdf7;
+      --ink: #172749;
+      --muted: #435370;
+      --line: #938877;
+      --blue: #1947c5;
+      --blue-bg: #e3edff;
+      --green: #17664d;
+      --green-bg: #e4f4e9;
+      --amber: #874419;
+      --amber-bg: #fff0d9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #081525;
+        --surface: #17263a;
+        --ink: #f4f7fc;
+        --muted: #c6d4e6;
+        --line: #67829d;
+        --blue: #75b8ff;
+        --blue-bg: #18334f;
+        --green: #8de4bc;
+        --green-bg: #143932;
+        --amber: #ffbc83;
+        --amber-bg: #3a2b28;
+      }
+    }
+    text { font-family: system-ui, sans-serif; fill: var(--ink); }
+    .title { font-size: 24px; font-weight: 730; }
+    .label { font-size: 18px; font-weight: 680; }
+    .detail { font-size: 16px; fill: var(--muted); }
+    .small { font-size: 15px; fill: var(--muted); }
+    .mono { font: 600 15px ui-monospace, monospace; }
+    .cap { font-size: 14px; font-weight: 760; letter-spacing: 1px; }
+    .blue-text { fill: var(--blue); }
+    .green-text { fill: var(--green); }
+    .amber-text { fill: var(--amber); }
+    .arrow { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <defs>
+    <marker id="blue-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="var(--blue)"/></marker>
+    <marker id="green-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="var(--green)"/></marker>
+    <marker id="amber-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="var(--amber)"/></marker>
+  </defs>
+  <rect width="760" height="323" rx="20" fill="var(--canvas)"/>
+  <text x="24" y="42" class="title" text-anchor="start">Replace re-enters matching</text>
+  <rect x="24" y="78" width="231" height="94" rx="12" fill="var(--surface)" stroke="var(--line)"/>
+  <text x="38" y="104" class="label" text-anchor="start">Validate Replace</text>
+  <text x="38" y="128" class="detail" text-anchor="start">Check price and</text>
+  <text x="38" y="149" class="detail" text-anchor="start">order instrument</text>
+  <rect x="300" y="78" width="204" height="94" rx="12" fill="var(--amber-bg)" stroke="var(--amber)"/>
+  <text x="314" y="104" class="label" text-anchor="start">Reject</text>
+  <text x="314" y="128" class="detail" text-anchor="start">Keep the live order</text>
+  <text x="314" y="149" class="detail" text-anchor="start">in its current position</text>
+  <text x="277" y="111" class="small" text-anchor="middle">fail</text>
+  <path d="M255 130H300" class="arrow" stroke="var(--amber)" marker-end="url(#amber-arrow)"/>
+  <path d="M139 172V210" class="arrow" stroke="var(--green)" marker-end="url(#green-arrow)"/>
+  <text x="149" y="195" class="small green-text" text-anchor="start">pass</text>
+  <rect x="24" y="210" width="205" height="92" rx="12" fill="var(--blue-bg)" stroke="var(--blue)"/>
+  <text x="38" y="236" class="label" text-anchor="start">Unlink original</text>
+  <text x="38" y="260" class="detail" text-anchor="start">Keep the order ID</text>
+  <text x="38" y="281" class="detail" text-anchor="start">Set price and size</text>
+  <rect x="277" y="210" width="206" height="92" rx="12" fill="var(--surface)" stroke="var(--line)"/>
+  <text x="291" y="236" class="label" text-anchor="start">Match again</text>
+  <text x="291" y="260" class="detail" text-anchor="start">Execute any</text>
+  <text x="291" y="281" class="detail" text-anchor="start">marketable quantity</text>
+  <rect x="530" y="210" width="206" height="92" rx="12" fill="var(--green-bg)" stroke="var(--green)"/>
+  <text x="544" y="236" class="label" text-anchor="start">If quantity remains</text>
+  <text x="544" y="260" class="detail" text-anchor="start">Rest at the back</text>
+  <text x="544" y="281" class="detail" text-anchor="start">of its price level</text>
+  <path d="M229 253H277" class="arrow" stroke="var(--blue)" marker-end="url(#blue-arrow)"/>
+  <path d="M483 253H530" class="arrow" stroke="var(--green)" marker-end="url(#green-arrow)"/>
+</svg>

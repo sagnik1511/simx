@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 443" role="img" aria-labelledby="title desc">
+  <title id="title">4,096-fill sweep across six matched trials</title>
+  <desc id="desc">Each trial has 16 sweep timings. Circles are baseline and squares are after the clock change. Trial median improved in five of six pairs. Trial maximum improved in all six. Both panels use a zero-to-1200 microsecond axis. A separate baseline diagnostic took 22.91 milliseconds wall time and 1.68 milliseconds of thread CPU.</desc>
+  <style>
+    :root {
+      --canvas: #fff4df;
+      --surface: #fffdf7;
+      --ink: #172749;
+      --muted: #435370;
+      --line: #938877;
+      --blue: #1947c5;
+      --blue-bg: #e3edff;
+      --green: #17664d;
+      --green-bg: #e4f4e9;
+      --amber: #874419;
+      --amber-bg: #fff0d9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #081525;
+        --surface: #17263a;
+        --ink: #f4f7fc;
+        --muted: #c6d4e6;
+        --line: #67829d;
+        --blue: #75b8ff;
+        --blue-bg: #18334f;
+        --green: #8de4bc;
+        --green-bg: #143932;
+        --amber: #ffbc83;
+        --amber-bg: #3a2b28;
+      }
+    }
+    text { font-family: system-ui, sans-serif; fill: var(--ink); }
+    .title { font-size: 24px; font-weight: 730; }
+    .label { font-size: 18px; font-weight: 680; }
+    .detail { font-size: 16px; fill: var(--muted); }
+    .small { font-size: 15px; fill: var(--muted); }
+    .mono { font: 600 15px ui-monospace, monospace; }
+    .cap { font-size: 14px; font-weight: 760; letter-spacing: 1px; }
+    .blue-text { fill: var(--blue); }
+    .green-text { fill: var(--green); }
+    .amber-text { fill: var(--amber); }
+    .arrow { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <rect width="760" height="443" rx="20" fill="var(--canvas)"/>
+  <text x="24" y="42" class="title" text-anchor="start">4,096-fill sweep across six matched trials</text>
+  <circle cx="154" cy="71" r="5" fill="var(--surface)" stroke="var(--amber)" stroke-width="2"/>
+  <text x="168" y="76" class="detail" text-anchor="start">Before</text>
+  <rect x="278" y="66" width="10" height="10" rx="1" fill="var(--blue)" stroke="var(--blue)"/>
+  <text x="297" y="76" class="detail" text-anchor="start">After</text>
+  <text x="449" y="76" class="small" text-anchor="start">16 sweeps per trial</text>
+  <text x="139" y="111" class="label" text-anchor="start">Trial median</text>
+  <text x="453" y="111" class="label" text-anchor="start">Trial maximum</text>
+  <text x="26" y="132" class="cap" text-anchor="start">TRIAL</text>
+  <path d="M139 137V302" stroke="var(--line)" opacity=".55"/>
+  <text x="139.0" y="325" class="small" text-anchor="middle">0</text>
+  <path d="M226.2 137V302" stroke="var(--line)" opacity=".55"/>
+  <text x="226.2" y="325" class="small" text-anchor="middle">400</text>
+  <path d="M313.4 137V302" stroke="var(--line)" opacity=".55"/>
+  <text x="313.4" y="325" class="small" text-anchor="middle">800</text>
+  <path d="M400.6 137V302" stroke="var(--line)" opacity=".55"/>
+  <text x="400.6" y="325" class="small" text-anchor="middle">1,200</text>
+  <text x="270" y="348" class="small" text-anchor="middle">Elapsed time (µs)</text>
+  <path d="M222.35 157L184.67 165" class="arrow" stroke="var(--muted)"/>
+  <circle cx="222.35" cy="157" r="5" fill="var(--surface)" stroke="var(--amber)" stroke-width="2"/>
+  <rect x="180.17" y="160.5" width="9" height="9" rx="1" fill="var(--blue)" stroke="var(--blue)"/>
+  <path d="M195.76 182L198.25 190" class="arrow" stroke="var(--muted)"/>
+  <circle cx="195.76" cy="182" r="5" fill="var(--surface)" stroke="var(--amber)" stroke-width="2"/>
+  <rect x="193.75" y="185.5" width="9" height="9" rx="1" fill="var(--blue)" stroke="var(--blue)"/>
+  <path d="M207.82 207L183.15 215" class="arrow" stroke="var(--muted)"/>
+  <circle cx="207.82" cy="207" r="5" fill="var(--surface)" stroke="var(--amber)" stroke-width="2"/>
+  <rect x="178.65" y="210.5" width="9" height="9" rx="1" fill="var(--blue)" stroke="var(--blue)"/>
+  <path d="M221.56 232L193.35 240" class="arrow" stroke="var(--muted)"/>
+  <circle cx="221.56" cy="232" r="5" fill="var(--surface)" stroke="var(--amber)" stroke-width="2"/>
+  <rect x="188.85" y="235.5" width="9" height="9" rx="1" fill="var(--blue)" stroke="var(--blue)"/>
+  <path d="M196.61 257L186.49 265" class="arrow" stroke="var(--muted)"/>
+  <circle cx="196.61" cy="257" r="5" fill="var(--surface)" stroke="var(--amber)" stroke-width="2"/>
+  <rect x="181.99" y="260.5" width="9" height="9" rx="1" fill="var(--blue)" stroke="var(--blue)"/>
+  <path d="M199.19 282L191.25 290" class="arrow" stroke="var(--muted)"/>
+  <circle cx="199.19" cy="282" r="5" fill="var(--surface)" stroke="var(--amber)" stroke-width="2"/>
+  <rect x="186.75" y="285.5" width="9" height="9" rx="1" fill="var(--blue)" stroke="var(--blue)"/>
+  <path d="M453 137V302" stroke="var(--line)" opacity=".55"/>
+  <text x="453.0" y="325" class="small" text-anchor="middle">0</text>
+  <path d="M540.2 137V302" stroke="var(--line)" opacity=".55"/>
+  <text x="540.2" y="325" class="small" text-anchor="middle">400</text>
+  <path d="M627.4 137V302" stroke="var(--line)" opacity=".55"/>
+  <text x="627.4" y="325" class="small" text-anchor="middle">800</text>
+  <path d="M714.6 137V302" stroke="var(--line)" opacity=".55"/>
+  <text x="714.6" y="325" class="small" text-anchor="middle">1,200</text>
+  <text x="584" y="348" class="small" text-anchor="middle">Elapsed time (µs)</text>
+  <path d="M703.34 157L559.77 165" class="arrow" stroke="var(--muted)"/>
+  <circle cx="703.34" cy="157" r="5" fill="var(--surface)" stroke="var(--amber)" stroke-width="2"/>
+  <rect x="555.27" y="160.5" width="9" height="9" rx="1" fill="var(--blue)" stroke="var(--blue)"/>
+  <path d="M644.77 182L580.12 190" class="arrow" stroke="var(--muted)"/>
+  <circle cx="644.77" cy="182" r="5" fill="var(--surface)" stroke="var(--amber)" stroke-width="2"/>
+  <rect x="575.62" y="185.5" width="9" height="9" rx="1" fill="var(--blue)" stroke="var(--blue)"/>
+  <path d="M637.58 207L557.76 215" class="arrow" stroke="var(--muted)"/>
+  <circle cx="637.58" cy="207" r="5" fill="var(--surface)" stroke="var(--amber)" stroke-width="2"/>
+  <rect x="553.26" y="210.5" width="9" height="9" rx="1" fill="var(--blue)" stroke="var(--blue)"/>
+  <path d="M638.92 232L584.04 240" class="arrow" stroke="var(--muted)"/>
+  <circle cx="638.92" cy="232" r="5" fill="var(--surface)" stroke="var(--amber)" stroke-width="2"/>
+  <rect x="579.54" y="235.5" width="9" height="9" rx="1" fill="var(--blue)" stroke="var(--blue)"/>
+  <path d="M571.14 257L562.77 265" class="arrow" stroke="var(--muted)"/>
+  <circle cx="571.14" cy="257" r="5" fill="var(--surface)" stroke="var(--amber)" stroke-width="2"/>
+  <rect x="558.27" y="260.5" width="9" height="9" rx="1" fill="var(--blue)" stroke="var(--blue)"/>
+  <path d="M594.61 282L575.0 290" class="arrow" stroke="var(--muted)"/>
+  <circle cx="594.61" cy="282" r="5" fill="var(--surface)" stroke="var(--amber)" stroke-width="2"/>
+  <rect x="570.5" y="285.5" width="9" height="9" rx="1" fill="var(--blue)" stroke="var(--blue)"/>
+  <text x="46" y="166" class="small" text-anchor="middle">1</text>
+  <text x="46" y="191" class="small" text-anchor="middle">2</text>
+  <text x="46" y="216" class="small" text-anchor="middle">3</text>
+  <text x="46" y="241" class="small" text-anchor="middle">4</text>
+  <text x="46" y="266" class="small" text-anchor="middle">5</text>
+  <text x="46" y="291" class="small" text-anchor="middle">6</text>
+  <rect x="24" y="370" width="712" height="53" rx="12" fill="var(--blue-bg)" stroke="var(--blue)"/>
+  <text x="40" y="392" class="label" text-anchor="start">Separate baseline probe</text>
+  <text x="40" y="414" class="detail" text-anchor="start">22.91 ms elapsed · 1.68 ms on the matching thread CPU</text>
+</svg>

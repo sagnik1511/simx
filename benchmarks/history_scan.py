@@ -1,8 +1,10 @@
 """Compare idle journal scan time using the same archives and disposable PostgreSQL."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import date, timedelta
+from inspect import signature
 import os
 from pathlib import Path
 from statistics import median
@@ -24,7 +26,11 @@ def time_scans():
             stack.enter_context(history.connect(os.environ["SIMX_HISTORY_DSN"], name))
             for name in history.SCHEMAS
         ]
-        ingester = history.Ingester(connections, history.NativeSnapshots(Path(bin_dir)))
+        options = {}
+        # The comparison also loads Ingester from earlier checkouts.
+        if "writers" in signature(history.Ingester).parameters:
+            options["writers"] = stack.enter_context(ThreadPoolExecutor(max_workers=2))
+        ingester = history.Ingester(connections, history.NativeSnapshots(Path(bin_dir)), **options)
         history.scan(ingester, Path(runtime))
         started = perf_counter_ns()
         for _ in range(int(scans)):

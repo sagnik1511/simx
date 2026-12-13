@@ -101,8 +101,11 @@ thread. If its bounded queue fills, matching waits for space. Orders are
 acknowledged before PostgreSQL commits, and an abrupt worker failure can
 lose entries that have not reached the journal.
 
-The ingester commits each database independently and advances the reference
-checkpoint after the two downstream writes succeed. After 100 ms without
+The ingester keeps one journal batch in flight. Backoffice and market data
+write in parallel, each on its own PostgreSQL connection and transaction.
+The ingester keeps the reference lock until both transactions finish and
+advances the checkpoint only after both commit. If either transaction fails, replay starts from the prior checkpoint and
+applies the missing writes. After 100 ms without
 journal writes, the ingester can read up to 8,192 records per batch to
 drain a backlog. Active journals keep the 2,048-record limit. The ingester
 uses `COPY` to stage order, execution, trade, and quote payloads. Each
@@ -114,6 +117,8 @@ and traded totals are updated in the same database transactions as their
 new execution and trade rows. REST data can trail matching while batches are
 in flight, and reads across the three databases can observe different
 commit points.
+
+[![The ingester reads a batch from the saved offset and runs backoffice and market data transactions in parallel. The checkpoint advances after both commit. A failure replays the same batch and skips rows that already committed.](diagrams/history-checkpoint.svg)](diagrams/history-checkpoint.svg)
 
 History begins when a worker starts with this journal enabled. Old LTP files
 carry opening prices forward and do not contain historical trade or quote

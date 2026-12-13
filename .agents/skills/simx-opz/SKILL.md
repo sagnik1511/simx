@@ -5,7 +5,7 @@ description: Profile and optimize SIMX by removing repeated work across C++ modu
 
 # Optimize SIMX
 
-Read [project context](../../../CONTEXT.md), [performance history](../../../docs/performance.md), and the relevant service guide. Identify the revision and normal entry point. For a full-repo pass, trace the paths below before choosing changes.
+Read [project context](../../../CONTEXT.md), [optimization history](../../../docs/optimizations.md), and the relevant service guide. Identify the revision and normal entry point. For a full-repo pass, trace the paths below before choosing changes.
 
 | Path | Measure |
 |---|---|
@@ -27,4 +27,4 @@ Count calls or profile a representative workload first. Follow values to their c
 
 Keep inputs, build flags, host, sender/subscriber counts, and timing boundaries fixed. Use [engine comparison](../../../benchmarks/compare.py), [partition benchmark](../../../benchmarks/full_partition.py), or [history pipeline benchmark](../../../benchmarks/history_pipeline.py) where they exercise the change. Match the workload to the optimization. Use the [journal scan benchmark](../../../benchmarks/history_scan.py) for idle archive scanning and measure order-to-reply latency when changing the order path. Report per-stage measurements and include p99, throughput and visibility when the affected service changes those outcomes. Check repeated runs before interpreting small shifts.
 
-Run affected correctness checks from [project context](../../../CONTEXT.md). Confirm replay, appends, partial records and disconnect behavior when relevant. Keep proven changes, record regressions and inconclusive trials in [performance.md](../../../docs/performance.md), and use [simx-doc-sync](../simx-doc-sync/SKILL.md) for documented changes. Preserve existing edits and leave new work unstaged unless asked otherwise.
+Run affected correctness checks from [project context](../../../CONTEXT.md). Confirm replay, appends, partial records and disconnect behavior when relevant. Keep proven changes, record regressions and inconclusive trials in [optimizations.md](../../../docs/optimizations.md), and use [simx-doc-sync](../simx-doc-sync/SKILL.md) for documented changes. Preserve existing edits and leave new work unstaged unless asked otherwise.

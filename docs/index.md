@@ -30,5 +30,6 @@ and historical data from PostgreSQL when history is configured.
 | [TCP order gateway](order-gateway.md) | Login, C++ client API, command frames, and private reply format |
 | [Shared-memory transport](order-shm.md) | Ring ownership, descriptor handoff, FIFO, and backpressure |
 | [Public market data](market-data.md) | TCP subscriptions, wire formats, gaps, and quote snapshot recovery |
-| [Performance](performance.md) | Benchmarks, the 100-client recovery test, and profiling commands |
+| [Current performance](performance.md) | Latest measured latency, throughput, and coverage by service and setup |
+| [Optimizations](optimizations.md) | Before/after comparisons, recovery experiments, and profiles |
 | [Brand assets](branding.md) | Light and dark banners, cube mark, and favicon |

@@ -1,5 +1,6 @@
 """Exercise the real TCP gateway, matching worker, and SHM response reader."""
 
+import argparse
 import os
 from pathlib import Path
 import select
@@ -7,7 +8,6 @@ import signal
 import socket
 import struct
 import subprocess
-import sys
 import tempfile
 
 
@@ -64,7 +64,7 @@ def kill_children(children):
 
 
 # Assertions follow one session in wire order and share its clients.
-def run(bin_dir, directory, private_tcp=False):  # pylint: disable=too-many-locals,too-many-statements
+def run(bin_dir, directory, private_tcp=False, gateway_program="order-transport"):  # pylint: disable=too-many-locals,too-many-statements
     """Exercise matching, private result routing, public events, and closing prices."""
     orders = directory / "orders"
     responses = directory / "responses"
@@ -97,7 +97,7 @@ def run(bin_dir, directory, private_tcp=False):  # pylint: disable=too-many-loca
         public_reader = start("matching-gateway", "public", public_path) if private_tcp else None
         consumer = None if private_tcp else start("matching-gateway", "responses", responses)
         response_args = [responses] if private_tcp else []
-        gateway = start("order-transport", "gateway", orders, port, credentials, *response_args)
+        gateway = start(gateway_program, "gateway", orders, port, credentials, *response_args)
         expect(b"Listening" in read_line(gateway), "TCP gateway is ready")
 
         sequence = 0
@@ -300,8 +300,18 @@ def tcp_result(client, participant):
     ]
 
 
-if __name__ == "__main__":
-    for use_private_tcp in (False, True):
+def main():
+    """Run the standard or experimental private TCP integration scenario."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bin_dir", type=Path)
+    parser.add_argument("--sharded", action="store_true", help="Test the experimental gateway")
+    args = parser.parse_args()
+    gateway = "order-transport-sharded" if args.sharded else "order-transport"
+    for use_private_tcp in (True,) if args.sharded else (False, True):
         with tempfile.TemporaryDirectory(dir="/tmp") as temporary:
-            run(Path(sys.argv[1]).resolve(), Path(temporary), private_tcp=use_private_tcp)
+            run(args.bin_dir.resolve(), Path(temporary), use_private_tcp, gateway)
     print("Matching, SHM results, private TCP routing and public market data passed")
+
+
+if __name__ == "__main__":
+    main()

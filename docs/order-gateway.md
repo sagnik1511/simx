@@ -24,8 +24,13 @@ byte with no payload. The client waits for this byte before sending orders.
 | `0x01` | Login ACK. The session may send orders. |
 | `0x02` | Login reject. The gateway closes the connection after replying. |
 
-An order that claims a different participant closes the connection. The
-gateway stamps the trusted participant on the SHM command.
+After token authentication, the gateway resolves the participant's slot from
+the matching worker's roster and caches it for the connection. An order that
+claims a different participant closes the connection. The gateway stamps the
+cached slot on each SHM command. The matching worker checks the slot against
+the participant ID before processing the command. A valid login for an ID
+absent from the partition roster still produces an invalid-command reply when
+it submits to that partition.
 
 The gateway closes idle sessions after 60 seconds by default. Authentication
 and incomplete order frames have a five-second deadline. Later bytes do not
@@ -154,7 +159,7 @@ because the parser could not determine the next frame boundary.
 
 The examples describe a possible outbound protocol. Version 1 continues
 to use the inbound format above, with the version at byte 0 and the order
-action at byte 1. The [mixed-order benchmark](performance.md#mixed-tcp-orders-and-compact-frame-experiment)
+action at byte 1. The [mixed-order benchmark](optimizations.md#mixed-tcp-orders-and-compact-frame-experiment)
 records the earlier compact-frame trial.
 
 ## Run locally
@@ -202,6 +207,34 @@ The receiver prints one record with an ingress sequence and receive timestamp.
 The Unix socket is used for the SHM descriptor handoff and peer lifetime.
 Stopping the gateway lets the receiver drain the shared ring and exit.
 
+## Experimental two-worker gateway
+
+The standard launcher uses the single-loop gateway. Build and select the
+separate executable explicitly to try the two-worker gateway on a node.
+
+```sh
+make partition-services order-transport-sharded
+python -m services.run_partitions --sharded-gateway CONFIG_JSON
+```
+
+The flag selects the experimental gateway for every partition in that
+launcher invocation. Omit it for the default one-loop gateway. Both executables
+use the existing TCP order protocol and partition SHM channels. When starting
+the experimental executable directly, supply the response control socket.
+
+The experimental gateway uses two socket-owning threads and one sequencer.
+The sequencer preserves FIFO within each worker and chooses by gateway receive
+timestamp among the queue heads it can already see. It assigns one ingress
+sequence for the partition and routes each private result to its socket owner.
+The sequencer pauses briefly after repeated empty turns. Socket workers can
+sleep while waiting for a reply and wake when the sequencer publishes one.
+
+[![Two socket workers offer FIFO heads to one sequencer. It takes the earlier visible head, forwards it to the matching worker, and routes the private reply to the original socket worker.](diagrams/sharded-gateway-queues.svg)](diagrams/sharded-gateway-queues.svg)
+
+See the [single-node benchmark](optimizations.md#reducing-two-worker-gateway-cpu)
+for the throughput, CPU, and reply-tail trade-offs. Run the experimental
+integration check with `make run-sharded-gateway-test`.
+
 ## Verification
 
 Run `make run-gateway-test` to check three TCP clients, fragmented and
@@ -210,4 +243,4 @@ isolation, login ACK and reject, participant binding, idle and partial-frame
 deadlines, and accept recovery after a descriptor limit is reached.
 
 Run `make run-gateway-benchmark` for warm TCP-to-SHM latency and throughput.
-The [performance guide](performance.md) details the workload and timing boundaries.
+The [optimization history](optimizations.md) details the workload and timing boundaries.

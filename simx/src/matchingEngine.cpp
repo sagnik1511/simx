@@ -4,6 +4,23 @@
 #include <new>
 #include <stdexcept>
 
+#if defined(__APPLE__)
+#include <time.h>
+#endif
+
+namespace {
+
+uint64_t matchingTimestamp() {
+#if defined(__APPLE__)
+  // Read epoch nanoseconds directly and keep a separate clock read per fill.
+  return clock_gettime_nsec_np(CLOCK_REALTIME);
+#else
+  return nowNano();
+#endif
+}
+
+} // namespace
+
 OrderBook &MatchingEngine::ensureBook(Instrument symbol) {
   auto &book = orderBooks[symbol];
   if (!book) {
@@ -155,15 +172,15 @@ OrderResponse MatchingEngine::execute(const Instrument &symbol, Order *order,
 
   if (orderIdx.find(order->orderId) != orderIdx.end()) {
     // std::cerr << "Order ID already exists: " << order->orderId << std::endl;
-    return {order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()};
+    return {order->orderId, OrderStatus::REJECTED, 0, 0, matchingTimestamp()};
   }
 
   if (symbol >= INSTRUMENT_REGISTRY_SIZE) {
-    return {order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()};
+    return {order->orderId, OrderStatus::REJECTED, 0, 0, matchingTimestamp()};
   }
 
   if (order->orderType == OrderType::LIMIT && !validPrice(order->price)) {
-    return {order->orderId, OrderStatus::REJECTED, 0, 0, nowNano()};
+    return {order->orderId, OrderStatus::REJECTED, 0, 0, matchingTimestamp()};
   }
 
   // Iterate through the opposite side of the order book and match orders
@@ -203,7 +220,8 @@ OrderResponse MatchingEngine::execute(const Instrument &symbol, Order *order,
           uint64_t tradeQuantity =
               std::min(order->remQuantity, sellOrder->remQuantity);
           executedTrades.emplace_back(tradeIdCounter + 1, order->orderId, sellOrder->orderId,
-                                      bestAskPrice, tradeQuantity, nowNano());
+                                      bestAskPrice, tradeQuantity,
+                                      matchingTimestamp());
           ++tradeIdCounter;
           order->remQuantity -= tradeQuantity;
           sellOrder->remQuantity -= tradeQuantity;
@@ -254,7 +272,8 @@ OrderResponse MatchingEngine::execute(const Instrument &symbol, Order *order,
               std::min(order->remQuantity, buyOrder->remQuantity);
 
           executedTrades.emplace_back(tradeIdCounter + 1, buyOrder->orderId, order->orderId,
-                                      bestBidPrice, tradeQuantity, nowNano());
+                                      bestBidPrice, tradeQuantity,
+                                      matchingTimestamp());
           ++tradeIdCounter;
           order->remQuantity -= tradeQuantity;
           buyOrder->remQuantity -= tradeQuantity;
@@ -288,7 +307,7 @@ OrderResponse MatchingEngine::execute(const Instrument &symbol, Order *order,
   // Create an OrderResponse object to return the status of the order
   OrderResponse response(order->orderId, OrderStatus::ACCEPTED,
                          order->quantity - order->remQuantity,
-                         order->remQuantity, nowNano());
+                         order->remQuantity, matchingTimestamp());
 
   // Market orders are cancelled if they are not filled immediately
   if (order->orderType == OrderType::MARKET && response.filledQuantity == 0) {
@@ -362,11 +381,13 @@ std::pair<OrderResponse, Order *>
 MatchingEngine::cancel(const Instrument &symbol, uint64_t orderId) {
   Order *order = removeOrder(symbol, orderId);
   if (order == nullptr) {
-    return {OrderResponse(orderId, OrderStatus::REJECTED, 0, 0, nowNano()), nullptr};
+    return {OrderResponse(orderId, OrderStatus::REJECTED, 0, 0,
+                          matchingTimestamp()),
+            nullptr};
   }
   return std::make_pair(OrderResponse(orderId, OrderStatus::CANCELLED,
                                       order->quantity - order->remQuantity,
-                                      order->remQuantity, nowNano()),
+                                      order->remQuantity, matchingTimestamp()),
                         order);
 }
 
@@ -375,13 +396,13 @@ OrderResponse MatchingEngine::modify(const Instrument &symbol, uint64_t orderId,
                                      std::vector<Trade> &executedTrades) {
   if (!validPrice(newPrice)) {
     executedTrades.clear();
-    return {orderId, OrderStatus::REJECTED, 0, 0, nowNano()};
+    return {orderId, OrderStatus::REJECTED, 0, 0, matchingTimestamp()};
   }
 
   Order *order = removeOrder(symbol, orderId);
   if (order == nullptr) {
     executedTrades.clear();
-    return {orderId, OrderStatus::REJECTED, 0, 0, nowNano()};
+    return {orderId, OrderStatus::REJECTED, 0, 0, matchingTimestamp()};
   }
 
   // Modify cancelled order

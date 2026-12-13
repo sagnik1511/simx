@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 372" role="img" aria-labelledby="title desc">
+  <title id="title">Two socket workers share one sequencer</title>
+  <desc id="desc">Each worker retains FIFO. Worker A has a visible head at 105 ns and worker B at 102 ns. The sequencer picks B from those heads and sends one partition ingress sequence through SHM. The private reply travels back through the sequencer to worker B, the owner of that socket.</desc>
+  <style>
+    :root {
+      --canvas: #fff4df;
+      --surface: #fffdf7;
+      --ink: #172749;
+      --muted: #435370;
+      --line: #938877;
+      --blue: #1947c5;
+      --blue-bg: #e3edff;
+      --green: #17664d;
+      --green-bg: #e4f4e9;
+      --amber: #874419;
+      --amber-bg: #fff0d9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #081525;
+        --surface: #17263a;
+        --ink: #f4f7fc;
+        --muted: #c6d4e6;
+        --line: #67829d;
+        --blue: #75b8ff;
+        --blue-bg: #18334f;
+        --green: #8de4bc;
+        --green-bg: #143932;
+        --amber: #ffbc83;
+        --amber-bg: #3a2b28;
+      }
+    }
+    text { font-family: system-ui, sans-serif; fill: var(--ink); }
+    .title { font-size: 24px; font-weight: 730; }
+    .label { font-size: 18px; font-weight: 680; }
+    .detail { font-size: 16px; fill: var(--muted); }
+    .small { font-size: 15px; fill: var(--muted); }
+    .mono { font: 600 15px ui-monospace, monospace; }
+    .cap { font-size: 14px; font-weight: 760; letter-spacing: 1px; }
+    .blue-text { fill: var(--blue); }
+    .green-text { fill: var(--green); }
+    .amber-text { fill: var(--amber); }
+    .arrow { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <defs>
+    <marker id="blue-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="var(--blue)"/></marker>
+    <marker id="green-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="var(--green)"/></marker>
+    <marker id="muted-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="var(--muted)"/></marker>
+  </defs>
+  <rect width="760" height="372" rx="20" fill="var(--canvas)"/>
+  <text x="24" y="42" class="title" text-anchor="start">Two socket workers share one sequencer</text>
+  <text x="24" y="69" class="detail" text-anchor="start">Experimental gateway · illustrative receive timestamps</text>
+  <rect x="24" y="96" width="186" height="73" rx="12" fill="var(--surface)" stroke="var(--line)"/>
+  <text x="38" y="122" class="label" text-anchor="start">Socket worker A</text>
+  <text x="38" y="146" class="detail" text-anchor="start">FIFO head · 105 ns</text>
+  <rect x="24" y="190" width="186" height="73" rx="12" fill="var(--blue-bg)" stroke="var(--blue)"/>
+  <text x="38" y="216" class="label" text-anchor="start">Socket worker B</text>
+  <text x="38" y="240" class="detail" text-anchor="start">FIFO head · 102 ns</text>
+  <rect x="264" y="113" width="217" height="132" rx="12" fill="var(--blue-bg)" stroke="var(--blue)"/>
+  <text x="278" y="139" class="label" text-anchor="start">Sequencer</text>
+  <text x="278" y="163" class="detail" text-anchor="start">Compare visible heads</text>
+  <text x="278" y="184" class="detail" text-anchor="start">Select B · 102 ns</text>
+  <text x="278" y="205" class="detail" text-anchor="start">Assign ingress sequence</text>
+  <rect x="545" y="120" width="191" height="114" rx="12" fill="var(--surface)" stroke="var(--line)"/>
+  <text x="559" y="146" class="label" text-anchor="start">Matching worker</text>
+  <text x="559" y="170" class="detail" text-anchor="start">One partition</text>
+  <text x="559" y="191" class="detail" text-anchor="start">One ingress order</text>
+  <path d="M210 131H264" class="arrow" stroke="var(--muted)" marker-end="url(#muted-arrow)"/>
+  <path d="M210 222H264" class="arrow" stroke="var(--blue)" marker-end="url(#blue-arrow)"/>
+  <text x="512" y="143" class="small" text-anchor="middle">SHM</text>
+  <path d="M481 156H545" class="arrow" stroke="var(--blue)" marker-end="url(#blue-arrow)"/>
+  <path d="M545 210H481" class="arrow" stroke="var(--green)" marker-end="url(#green-arrow)"/>
+  <path d="M373 245V293H117V263" class="arrow" stroke="var(--green)" marker-end="url(#green-arrow)"/>
+  <text x="390" y="293" class="detail green-text" text-anchor="start">Private reply → socket owner B</text>
+  <text x="24" y="339" class="small" text-anchor="start">An older command can arrive later. Only the visible heads can be compared.</text>
+</svg>

@@ -11,13 +11,13 @@
 #include <sys/stat.h>
 #include <system_error>
 #include <unistd.h>
+#include <unordered_set>
 
 namespace {
 
 using Cell = std::atomic<std::uint64_t>;
 static_assert(Cell::is_always_lock_free);
 constexpr std::uint64_t format = 0x53494d5853540001;
-constexpr std::size_t maxParticipants = 4096;
 constexpr std::size_t header = 5; // format, date, row count, sequence, session state
 constexpr std::size_t publicWidth = 4;
 constexpr std::size_t accountWidth = 2;
@@ -25,8 +25,12 @@ constexpr std::size_t instruments = INSTRUMENT_REGISTRY_SIZE;
 constexpr std::size_t publicEnd = header + instruments * publicWidth;
 constexpr std::size_t accountStride = 1 + instruments * accountWidth;
 
+constexpr std::size_t accountRow(std::size_t slot) noexcept {
+  return publicEnd + slot * accountStride;
+}
+
 std::size_t bytes(std::size_t participants) {
-  return (publicEnd + participants * accountStride) * sizeof(Cell);
+  return accountRow(participants) * sizeof(Cell);
 }
 
 std::uint64_t read(const Cell *cells, std::size_t index) {
@@ -51,19 +55,21 @@ struct ReadMapping {
 namespace simx {
 
 PartitionSnapshot::PartitionSnapshot(const std::filesystem::path &path, std::string_view date,
-                                     const std::vector<std::uint32_t> &participants) {
-  if (participants.empty() || participants.size() > maxParticipants) {
+                                     const std::vector<std::uint32_t> &participants)
+    : participants_(participants) {
+  if (participants.empty() || participants.size() > maxPartitionParticipants) {
     throw std::invalid_argument("Partition requires 1 through 4096 participants");
   }
   const auto tradingDate = std::stoul(std::string(date));
+  std::unordered_set<std::uint32_t> ids;
+  ids.reserve(participants.size());
   for (const auto participant : participants) {
-    const auto index = publicEnd + rows_.size() * accountStride;
-    if (!participant || !rows_.emplace(participant, index).second) {
+    if (!participant || !ids.insert(participant).second) {
       throw std::invalid_argument("Invalid or duplicate participant");
     }
   }
 
-  size_ = bytes(rows_.size());
+  size_ = bytes(participants.size());
   const int fd = open(path.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
   if (fd < 0) {
     throw std::system_error(errno, std::generic_category(), "Create new partition snapshot");
@@ -85,19 +91,15 @@ PartitionSnapshot::PartitionSnapshot(const std::filesystem::path &path, std::str
     new (&cells_[index]) Cell{0};
   }
   cells_[1].store(tradingDate, std::memory_order_relaxed);
-  cells_[2].store(rows_.size(), std::memory_order_relaxed);
-  for (const auto &entry : rows_) {
-    cells_[entry.second].store(entry.first, std::memory_order_relaxed);
+  cells_[2].store(participants.size(), std::memory_order_relaxed);
+  for (std::size_t slot = 0; slot < participants.size(); ++slot) {
+    cells_[accountRow(slot)].store(participants[slot], std::memory_order_relaxed);
   }
 }
 
 PartitionSnapshot::~PartitionSnapshot() {
   munmap(cells_, size_);
   close(fd_);
-}
-
-bool PartitionSnapshot::contains(std::uint32_t participant) const {
-  return rows_.count(participant) != 0;
 }
 
 void PartitionSnapshot::openingPrice(std::uint16_t instrument, std::uint64_t price) {
@@ -121,14 +123,14 @@ void PartitionSnapshot::endFills() {
 }
 
 void PartitionSnapshot::recordFill(const Trade &trade, std::uint16_t instrument,
-                                  std::uint32_t buyer, std::uint32_t seller) {
+                                  ParticipantSlot buyer, ParticipantSlot seller) {
   const auto index = header + instrument * publicWidth;
   cells_[index].store(trade.price, std::memory_order_relaxed);
   add(cells_[index + 1], trade.quantity);
   add(cells_[index + 2], static_cast<__uint128_t>(trade.price) * trade.quantity);
   cells_[index + 3].store(trade.ts, std::memory_order_relaxed);
-  add(cells_[rows_.at(buyer) + 1 + instrument * accountWidth], trade.quantity);
-  add(cells_[rows_.at(seller) + 2 + instrument * accountWidth], trade.quantity);
+  add(cells_[accountRow(buyer) + 1 + instrument * accountWidth], trade.quantity);
+  add(cells_[accountRow(seller) + 2 + instrument * accountWidth], trade.quantity);
 }
 
 } // namespace simx
@@ -143,7 +145,7 @@ extern "C" int simx_read_partition(const char *path, unsigned date, unsigned par
   const bool valid = fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
       info.st_uid == geteuid() && !(info.st_mode & (S_IRWXG | S_IRWXO)) &&
       info.st_size >= static_cast<off_t>(bytes(1)) &&
-      info.st_size <= static_cast<off_t>(bytes(maxParticipants));
+      info.st_size <= static_cast<off_t>(bytes(simx::maxPartitionParticipants));
   void *storage = valid ? mmap(nullptr, info.st_size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
   // A reader can take the file lock only after the writer's descriptor closes.
   const bool writerStopped = storage != MAP_FAILED && flock(fd, LOCK_SH | LOCK_NB) == 0;
@@ -157,7 +159,7 @@ extern "C" int simx_read_partition(const char *path, unsigned date, unsigned par
     return 1;
   }
   const auto count = read(cells, 2);
-  if (!count || count > maxParticipants || bytes(count) != mapping.size) {
+  if (!count || count > simx::maxPartitionParticipants || bytes(count) != mapping.size) {
     return 1;
   }
 

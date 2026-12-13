@@ -36,4 +36,5 @@ consumes queued orders while the private result consumer remains connected.
 The next matching session creates fresh rings and loads opening LTP.
 
 See the [SHM protocol](order-shm.md), [public recovery rules](market-data.md#sequence-and-recovery),
-and [session startup commands](matching-gateway.md#run-locally).
+[session startup commands](matching-gateway.md#run-locally),
+and [routing across partitions](partition-services.md).

@@ -30,6 +30,8 @@ port and read the stream without sending orders or credentials.
    starts with a fresh snapshot. Quote recovery restores top of book.
    Missed trades remain unavailable because the feed has no trade replay.
 
+[![A subscriber sees sequence 100, then a gap through 103, a quote snapshot at 103, and live sequence 104.](diagrams/feed-recovery.svg)](diagrams/feed-recovery.svg)
+
 The matching worker records quote state even when the live ring fills.
 Subscriber writes are nonblocking. With multiple subscribers, the distributor
 checks TCP readiness on a 25 µs cadence and keeps consuming SHM events between
@@ -44,6 +46,8 @@ rings have their own gateway and remain outside this feed. The current
 matching process accepts one distributor attachment per session. Replacing
 the distributor process requires restarting the matching session. Rebuild
 the matching worker and distributor together for the updated public SHM ABI.
+
+[![One subscriber gets live frames without a coalescing delay and can wake when new data arrives. Multiple subscribers use a socket poll cadence and coalesce live frames.](diagrams/public-feed-send-paths.svg)](diagrams/public-feed-send-paths.svg)
 
 ## Wire format
 

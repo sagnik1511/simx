@@ -46,14 +46,16 @@ def wait_until(processes: list[subprocess.Popen], seconds: float):
         process.stdout.close()
 
 
-def run(config: Config):
+def run(config: Config, *, sharded_gateway: bool = False):
     """Launch each partition in dependency order and drain workers on shutdown."""
+    gateway = config.bin_dir / ("order-transport-sharded" if sharded_gateway else "order-transport")
+    if sharded_gateway and not gateway.is_file():
+        raise ValueError("Build the experimental gateway with make order-transport-sharded")
     participants = ",".join(map(str, load_credentials(config.credentials_file)))
     for partition in config.partitions:
         partition.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        snapshot = partition.snapshot(config.trading_date)
-        if snapshot.exists():
-            raise ValueError(f"Session already exists at {snapshot}")
+        if partition.snapshot(config.trading_date).exists():
+            raise ValueError(f"Session already exists at {partition.snapshot(config.trading_date)}")
 
     workers: list[subprocess.Popen] = []
     orders: list[subprocess.Popen] = []
@@ -61,9 +63,8 @@ def run(config: Config):
     with tempfile.TemporaryDirectory(prefix="simx-partitions-", dir="/tmp") as temp:
         try:
             for index, partition in enumerate(config.partitions):
-                prefix = Path(temp) / str(index)
                 ingress, egress, market = (
-                    prefix.with_suffix(suffix) for suffix in (".in", ".out", ".md")
+                    Path(temp) / f"{index}.{suffix}" for suffix in ("in", "out", "md")
                 )
                 symbols = ",".join(str(contract.instrument_id) for contract in partition.contracts)
                 start(
@@ -95,7 +96,7 @@ def run(config: Config):
                 start(
                     orders,
                     [
-                        config.bin_dir / "order-transport",
+                        gateway,
                         "gateway",
                         ingress,
                         str(partition.order_port),
@@ -130,10 +131,16 @@ def main():
     """Load the partition configuration and run the native services."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
+    parser.add_argument(
+        "--sharded-gateway", action="store_true", help="Use the experimental two-worker gateway"
+    )
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupt)
     binaries = bin_path()
-    run(load_config(args.config, NativeSnapshots(binaries), binaries))
+    run(
+        load_config(args.config, NativeSnapshots(binaries), binaries),
+        sharded_gateway=args.sharded_gateway,
+    )
 
 
 if __name__ == "__main__":

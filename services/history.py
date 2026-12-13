@@ -2,6 +2,7 @@
 
 import argparse
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from datetime import date
 import logging
@@ -196,13 +197,15 @@ def _read_records(path, offset, batch_limit):
 
 
 # The scanner owns scheduling. An ingester only commits a journal batch.
-class Ingester:  # pylint: disable=too-few-public-methods
+# An ingester owns connection references, their staging tables, and its scan state.
+class Ingester:  # pylint: disable=too-few-public-methods,too-many-instance-attributes
     """Replay partition journals into the three history databases."""
 
-    def __init__(self, connections, native: NativeSnapshots, schema: str = "public"):
+    def __init__(self, connections, native: NativeSnapshots, schema: str = "public", *, writers):
         self.reference, self.backoffice, self.marketdata = connections
         self.native = native
         self.schema = schema
+        self.writers = writers
         # Remember consumed file extents for this database connection. A new
         # connection or replay starts with the durable checkpoints again.
         self.settled_journals: dict[Path, tuple[int, int, int, int]] = {}
@@ -240,13 +243,7 @@ class Ingester:  # pylint: disable=too-few-public-methods
 
             rows, opened, closed = self._decode(records, path, session, offset)
 
-            with self.backoffice.transaction():
-                insert(self.backoffice, "participants", rows["participants"])
-                self.tables["order_events"].write(rows["order_events"], session)
-                self.tables["executions"].write(rows["executions"], session)
-            with self.marketdata.transaction():
-                self.tables["trades"].write(rows["trades"], session)
-                self.tables["quotes"].write(rows["quotes"], session)
+            self._write_downstream(rows, session)
             with self.reference.cursor() as cursor:
                 cursor.executemany(
                     """INSERT INTO contracts VALUES (%s, %s, %s, %s, %s)
@@ -269,6 +266,26 @@ class Ingester:  # pylint: disable=too-few-public-methods
                 (*session, offset + count),
             )
             return count
+
+    def _write_downstream(self, rows, session):
+        backoffice = self.writers.submit(self._write_backoffice, rows, session)
+        marketdata = self.writers.submit(self._write_marketdata, rows, session)
+        # Let both transactions settle before releasing the reference lock,
+        # even when either future has already failed.
+        wait((backoffice, marketdata))
+        backoffice.result()
+        marketdata.result()
+
+    def _write_backoffice(self, rows, session):
+        with self.backoffice.transaction():
+            insert(self.backoffice, "participants", rows.get("participants"))
+            self.tables["order_events"].write(rows.get("order_events"), session)
+            self.tables["executions"].write(rows.get("executions"), session)
+
+    def _write_marketdata(self, rows, session):
+        with self.marketdata.transaction():
+            self.tables["trades"].write(rows.get("trades"), session)
+            self.tables["quotes"].write(rows.get("quotes"), session)
 
     def _decode(self, records, path, session, offset):
         rows = defaultdict(list)
@@ -344,11 +361,9 @@ def run(dsn: str, config: Config, native: NativeSnapshots, stop: Event, once: bo
     while not stop.is_set():
         try:
             with ExitStack() as stack:
-                ingester = Ingester(
-                    [stack.enter_context(connect(dsn, name, schema)) for name in SCHEMAS],
-                    native,
-                    schema,
-                )
+                connections = [stack.enter_context(connect(dsn, name, schema)) for name in SCHEMAS]
+                writers = stack.enter_context(ThreadPoolExecutor(max_workers=2))
+                ingester = Ingester(connections, native, schema, writers=writers)
                 publish_config(ingester.reference, config)
                 while not stop.is_set():
                     if scan(ingester, config.runtime_dir) == 0:

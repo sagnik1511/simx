@@ -1,6 +1,8 @@
 """Validate partition discovery, native fills and private account REST end to end."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from datetime import date as trading_date
 import json
 import os
 from pathlib import Path
@@ -13,10 +15,14 @@ import unittest
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from psycopg.errors import CheckViolation
+
 from market_data import receive
 from matching_gateway import frame, login, tcp_result
 
-from services.history_db import REFDATA, connect, history_schema
+from services.history import FORMAT, HEADER, RECORD, SCHEMAS, Ingester, init_tables
+from services.history_db import BACKOFFICE, REFDATA, connect, history_schema
+from services.native import NativeSnapshots
 
 
 def reserve_ports(count: int) -> list[int]:
@@ -67,6 +73,63 @@ def _test_process(command, env):
 class ServicesTest(unittest.TestCase):
     """Run configured partitions, PostgreSQL, and REST together."""
 
+    def test_replay_after_one_downstream_commit(self):
+        """Replay a failed market-data transaction after backoffice has committed."""
+        dsn = os.environ["SIMX_HISTORY_DSN"]
+        day = trading_date(2026, 12, 12)
+        with tempfile.TemporaryDirectory(prefix="simx-partial-commit-") as temporary:
+            journal = Path(temporary) / "session.journal"
+            records = (
+                (1, 100),
+                (7, 10),
+                (7, 20),
+                (4, 1, 101, 0, 105, 2, 10, 20, 1, 2, 2),
+            )
+            journal.write_bytes(
+                HEADER.pack(FORMAT)
+                + b"".join(RECORD.pack(*row, *([0] * (20 - len(row)))) for row in records)
+            )
+            schema = history_schema(journal.parent)
+            init_tables(dsn, schema)
+            with ExitStack() as cleanup:
+                connections = [cleanup.enter_context(connect(dsn, db, schema)) for db in SCHEMAS]
+                reference, backoffice, marketdata = connections
+                writers = cleanup.enter_context(ThreadPoolExecutor(max_workers=2))
+                ingester = Ingester(connections, None, schema, writers=writers)
+                marketdata.execute("ALTER TABLE trades ADD CONSTRAINT reject_trade CHECK (false)")
+                with self.assertRaises(CheckViolation):
+                    ingester.ingest(journal, day, 0, len(records))
+                self.assertIsNone(reference.execute("SELECT * FROM journal_checkpoints").fetchone())
+                with connect(dsn, BACKOFFICE, schema) as reader:
+                    self.assertEqual(
+                        reader.execute("SELECT count(*) AS n FROM executions").fetchone()["n"], 2
+                    )
+                self.assertIsNone(marketdata.execute("SELECT * FROM trades").fetchone())
+
+                marketdata.execute("ALTER TABLE trades DROP CONSTRAINT reject_trade")
+                self.assertEqual(ingester.ingest(journal, day, 0, len(records)), len(records))
+                self.assertEqual(ingester.ingest(journal, day, 0, len(records)), 0)
+                self.assertEqual(
+                    reference.execute("SELECT record_count FROM journal_checkpoints").fetchone(),
+                    {"record_count": len(records)},
+                )
+                self.assertEqual(
+                    backoffice.execute(
+                        "SELECT bought_quantity, sold_quantity FROM positions "
+                        "ORDER BY participant_id"
+                    ).fetchall(),
+                    [
+                        {"bought_quantity": 2, "sold_quantity": 0},
+                        {"bought_quantity": 0, "sold_quantity": 2},
+                    ],
+                )
+                self.assertEqual(
+                    marketdata.execute(
+                        "SELECT traded_quantity, ttv FROM contract_totals"
+                    ).fetchone(),
+                    {"traded_quantity": 2, "ttv": 210},
+                )
+
     # Keep session setup, assertions, and shutdown in one ordered fixture.
     def test_partitions_and_accounts(self):  # pylint: disable=too-many-locals,too-many-statements
         """Verify fills, account isolation and replay across runtime directories."""
@@ -76,7 +139,7 @@ class ServicesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="simx-service-test-", dir="/tmp") as temp:
             directory = Path(temp)
             credentials = directory / "credentials"
-            credentials.write_text(f"10 {alice.hex()}\n20 {bob.hex()}\n")
+            credentials.write_text(f"20 {bob.hex()}\n10 {alice.hex()}\n")
             credentials.chmod(0o600)
             ltp = directory / "runtime/3/ltp"
             ltp.mkdir(parents=True)
@@ -291,6 +354,16 @@ class ServicesTest(unittest.TestCase):
                 )
 
                 self.assertEqual(stop(launcher), 0)
+                native = NativeSnapshots(Path(env.get("SIMX_BIN_DIR", "bin")))
+                for partition, symbol, participant, quantities in (
+                    (3, "ALPHA", 10, [6, 0]),
+                    (3, "ALPHA", 20, [0, 6]),
+                    (8, "GAMMA", 10, [3, 3]),
+                ):
+                    path = directory / "runtime" / str(partition) / f"{date}.snapshot"
+                    state, rows = native.read(path, date, participant)
+                    self.assertEqual(state, "closed")
+                    self.assertEqual(rows[native.instrument_id(symbol)][4:6], quantities)
                 wait_for(
                     lambda: all(
                         get(f"contracts/{symbol}")[1].get("session_state") == "closed"

@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 282" role="img" aria-labelledby="title desc">
+  <title id="title">How closing prices become opening prices</title>
+  <desc id="desc">At startup, read ltp_latest.csv or fall back to ltp_seed.csv when the latest cannot be opened. Unavailable prices start at zero. Fills update LTP and idle instruments retain their opening value. At clean close, write YYYYMMDD.csv and point ltp_latest.csv at it for the next session.</desc>
+  <style>
+    :root {
+      --canvas: #fff4df;
+      --surface: #fffdf7;
+      --ink: #172749;
+      --muted: #435370;
+      --line: #938877;
+      --blue: #1947c5;
+      --blue-bg: #e3edff;
+      --green: #17664d;
+      --green-bg: #e4f4e9;
+      --amber: #874419;
+      --amber-bg: #fff0d9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #081525;
+        --surface: #17263a;
+        --ink: #f4f7fc;
+        --muted: #c6d4e6;
+        --line: #67829d;
+        --blue: #75b8ff;
+        --blue-bg: #18334f;
+        --green: #8de4bc;
+        --green-bg: #143932;
+        --amber: #ffbc83;
+        --amber-bg: #3a2b28;
+      }
+    }
+    text { font-family: system-ui, sans-serif; fill: var(--ink); }
+    .title { font-size: 24px; font-weight: 730; }
+    .label { font-size: 18px; font-weight: 680; }
+    .detail { font-size: 16px; fill: var(--muted); }
+    .small { font-size: 15px; fill: var(--muted); }
+    .mono { font: 600 15px ui-monospace, monospace; }
+    .cap { font-size: 14px; font-weight: 760; letter-spacing: 1px; }
+    .blue-text { fill: var(--blue); }
+    .green-text { fill: var(--green); }
+    .amber-text { fill: var(--amber); }
+    .arrow { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <defs>
+    <marker id="blue-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="var(--blue)"/></marker>
+    <marker id="green-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="var(--green)"/></marker>
+  </defs>
+  <rect width="760" height="282" rx="20" fill="var(--canvas)"/>
+  <text x="24" y="42" class="title" text-anchor="start">How closing prices become opening prices</text>
+  <rect x="24" y="84" width="214" height="126" rx="12" fill="var(--blue-bg)" stroke="var(--blue)"/>
+  <text x="38" y="110" class="label" text-anchor="start">Open</text>
+  <text x="38" y="134" class="detail" text-anchor="start">Read latest or seed</text>
+  <text x="38" y="155" class="detail" text-anchor="start">Missing prices start</text>
+  <text x="38" y="176" class="detail" text-anchor="start">at zero</text>
+  <rect x="273" y="84" width="214" height="126" rx="12" fill="var(--surface)" stroke="var(--line)"/>
+  <text x="287" y="110" class="label" text-anchor="start">Trade</text>
+  <text x="287" y="134" class="detail" text-anchor="start">Fills update LTP</text>
+  <text x="287" y="155" class="detail" text-anchor="start">Idle symbols retain</text>
+  <text x="287" y="176" class="detail" text-anchor="start">their opening price</text>
+  <rect x="522" y="84" width="214" height="126" rx="12" fill="var(--green-bg)" stroke="var(--green)"/>
+  <text x="536" y="110" class="label" text-anchor="start">Clean close</text>
+  <text x="536" y="134" class="mono" text-anchor="start">Write YYYYMMDD.csv</text>
+  <text x="536" y="155" class="detail" text-anchor="start">Update the latest link</text>
+  <path d="M238 149H273" class="arrow" stroke="var(--blue)" marker-end="url(#blue-arrow)"/>
+  <path d="M487 149H522" class="arrow" stroke="var(--blue)" marker-end="url(#blue-arrow)"/>
+  <path d="M628 210V250H132V210" class="arrow" stroke="var(--green)" marker-end="url(#green-arrow)"/>
+  <rect x="231" y="235" width="301" height="30" rx="9" fill="var(--canvas)" stroke="var(--green)"/>
+  <text x="381" y="256" class="mono green-text" text-anchor="middle">ltp_latest.csv → next session</text>
+</svg>

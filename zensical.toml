@@ -20,7 +20,10 @@ nav = [
     { "Partitions and REST" = "partition-services.md" },
     { "PostgreSQL history" = "postgres-history.md" },
   ] },
-  { "Performance" = "performance.md" },
+  { "Performance" = [
+    { "Current performance" = "performance.md" },
+    { "Optimizations" = "optimizations.md" },
+  ] },
   { "Brand assets" = "branding.md" },
 ]
 

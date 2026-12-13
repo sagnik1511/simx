@@ -198,6 +198,7 @@ void withGateway(const GatewayOptions &options, Setup setup, Exercise exercise,
 
 void testGateway() {
   withGateway({}, [] {}, [](const sockaddr_in &address, OrderChannel &receiver, int control) {
+    setOrderParticipants(receiver, {20, 10});
     for (std::size_t i = 0; i < OrderChannel::capacity; ++i) {
       OrderCommand fixture{};
       fixture.requestId = i + 1;
@@ -208,6 +209,10 @@ void testGateway() {
     Fd clientA(connectClient(address));
     Fd clientB(connectClient(address));
     Fd invalidClient(connectClient(address));
+    Fd spoofingClient(connectClient(address));
+    authenticateClient(spoofingClient.get(), 10);
+    sendFrame(spoofingClient.get(), order(20, 98));
+    requireClosed(spoofingClient.get(), 1000, "Mismatched participant closes the TCP session");
     authenticateClient(clientA.get(), 10);
     authenticateClient(clientB.get(), 20);
     authenticateClient(invalidClient.get(), 30);
@@ -226,7 +231,8 @@ void testGateway() {
     const auto first = receive(receiver);
     require(first.participantId == 20 && first.requestId == 2 && first.ingressSequence == 1,
             "A complete frame arrives ahead of an incomplete frame on another socket");
-    require(first.gatewayReceiveNs != 0, "Gateway stamps completed frames");
+    require(first.participantSlot == 0 && first.gatewayReceiveNs != 0,
+            "Gateway stamps the partition slot and receive time");
     require(first.action == OrderAction::New && first.kind == OrderKind::Limit &&
                 first.side == OrderSide::Buy,
             "Typed limit order supplies its kind and side");
@@ -247,8 +253,8 @@ void testGateway() {
     const std::array actions{OrderAction::New, OrderAction::Replace, OrderAction::Cancel};
     for (std::size_t i = 0; i < requests.size(); ++i) {
       const auto next = receive(receiver);
-      require(next.participantId == 10 && next.requestId == requests[i] &&
-                  next.action == actions[i],
+      require(next.participantId == 10 && next.participantSlot == 1 &&
+                  next.requestId == requests[i] && next.action == actions[i],
               "Fragmented and batched TCP orders retain their fields and FIFO order");
       require(next.ingressSequence == previous.ingressSequence + 1 &&
                   next.gatewayReceiveNs >= previous.gatewayReceiveNs,

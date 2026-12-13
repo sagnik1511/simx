@@ -73,18 +73,24 @@ static void testExactPriceMatch() {
   engine.execute(INSTRUMENT_ID, buy, trades);
 
   Order *sell = limitOrder(2, Side::SELL, TEST_PRICE, 10, 2);
+  const auto beforeMatch = nowNano();
   const auto response = engine.execute(INSTRUMENT_ID, sell, trades);
+  const auto afterMatch = nowNano();
 
   expect(response.status == OrderStatus::FILLED, "Exact match: filled");
   expect(response.filledQuantity == 10, "Exact match: filled quantity");
   expect(response.remainingQuantity == 0, "Exact match: no remaining");
   expect(trades.size() == 1, "Exact match: one trade");
+  expect(beforeMatch <= response.ts && response.ts <= afterMatch,
+         "Exact match: response timestamp is epoch nanoseconds");
 
   if (trades.size() == 1) {
     expect(trades[0].buyOrderId == 1, "Exact match: buy ID");
     expect(trades[0].sellOrderId == 2, "Exact match: sell ID");
     expect(trades[0].price == TEST_PRICE, "Exact match: price");
     expect(trades[0].quantity == 10, "Exact match: quantity");
+    expect(beforeMatch <= trades[0].ts && trades[0].ts <= afterMatch,
+           "Exact match: trade timestamp is epoch nanoseconds");
   }
 
   delete buy;

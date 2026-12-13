@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 308" role="img" aria-labelledby="title desc">
+  <title id="title">How the public feed chooses when to send</title>
+  <desc id="desc">One subscriber gets the available live batch immediately. When the ring is idle, the distributor can wait for a matching-worker notification. Multiple subscribers use a nominal 25 microsecond socket readiness cadence and coalesce live frames for up to a nominal 12 microseconds or until 3264 bytes. A common per-subscriber queue limit is 64 KiB.</desc>
+  <style>
+    :root {
+      --canvas: #fff4df;
+      --surface: #fffdf7;
+      --ink: #172749;
+      --muted: #435370;
+      --line: #938877;
+      --blue: #1947c5;
+      --blue-bg: #e3edff;
+      --green: #17664d;
+      --green-bg: #e4f4e9;
+      --amber: #874419;
+      --amber-bg: #fff0d9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #081525;
+        --surface: #17263a;
+        --ink: #f4f7fc;
+        --muted: #c6d4e6;
+        --line: #67829d;
+        --blue: #75b8ff;
+        --blue-bg: #18334f;
+        --green: #8de4bc;
+        --green-bg: #143932;
+        --amber: #ffbc83;
+        --amber-bg: #3a2b28;
+      }
+    }
+    text { font-family: system-ui, sans-serif; fill: var(--ink); }
+    .title { font-size: 24px; font-weight: 730; }
+    .label { font-size: 18px; font-weight: 680; }
+    .detail { font-size: 16px; fill: var(--muted); }
+    .small { font-size: 15px; fill: var(--muted); }
+    .mono { font: 600 15px ui-monospace, monospace; }
+    .cap { font-size: 14px; font-weight: 760; letter-spacing: 1px; }
+    .blue-text { fill: var(--blue); }
+    .green-text { fill: var(--green); }
+    .amber-text { fill: var(--amber); }
+    .arrow { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <rect width="760" height="308" rx="20" fill="var(--canvas)"/>
+  <text x="24" y="42" class="title" text-anchor="start">How the public feed chooses when to send</text>
+  <rect x="24" y="76" width="343" height="154" rx="12" fill="var(--blue-bg)" stroke="var(--blue)"/>
+  <text x="38" y="102" class="label" text-anchor="start">One subscriber</text>
+  <text x="38" y="126" class="detail" text-anchor="start">Drain the available SHM events</text>
+  <text x="38" y="147" class="detail" text-anchor="start">Send the live batch immediately</text>
+  <text x="38" y="168" class="detail" text-anchor="start">Idle ring can arm a worker wake-up</text>
+  <rect x="393" y="76" width="343" height="154" rx="12" fill="var(--green-bg)" stroke="var(--green)"/>
+  <text x="407" y="102" class="label" text-anchor="start">Multiple subscribers</text>
+  <text x="407" y="126" class="detail" text-anchor="start">Keep consuming SHM events</text>
+  <text x="407" y="147" class="detail" text-anchor="start">Check sockets on a 25 µs cadence</text>
+  <text x="407" y="168" class="detail" text-anchor="start">Send at 12 µs or 3,264 bytes</text>
+  <text x="38" y="209" class="small blue-text" text-anchor="start">No coalescing delay</text>
+  <text x="407" y="209" class="small green-text" text-anchor="start">Nominal batch window</text>
+  <rect x="24" y="248" width="712" height="42" rx="12" fill="var(--surface)" stroke="var(--line)"/>
+  <text x="38" y="275" class="detail" text-anchor="start">Disconnect an individual subscriber whose queued output exceeds 64 KiB.</text>
+</svg>

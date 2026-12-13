@@ -2,11 +2,13 @@
 #define SIMX_IPC_ORDER_CHANNEL_HPP
 
 #include "../instrRegistry.hpp"
+#include "../participantSlot.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
+#include <vector>
 
 namespace simx::ipc {
 
@@ -26,7 +28,8 @@ struct alignas(64) OrderCommand {
   OrderAction action{};
   OrderSide side{};
   OrderKind kind{};
-  std::array<std::uint8_t, 3> reserved{};
+  std::uint8_t reserved{};
+  ParticipantSlot participantSlot{invalidParticipantSlot};
   std::uint32_t sessionId{};
 };
 
@@ -106,6 +109,9 @@ public:
   bool tryReceive(Record &record) noexcept;
 
 private:
+  friend void setOrderParticipants(SharedRing<OrderCommand> &,
+                                   const std::vector<std::uint32_t> &);
+  friend ParticipantSlot findParticipantSlot(const SharedRing<OrderCommand> &, std::uint32_t) noexcept;
   friend bool commitMarketData(SharedRing<MarketData> &, std::uint64_t, const MarketData *) noexcept;
   friend bool armMarketWake(SharedRing<MarketData> &, std::uint64_t) noexcept;
   friend void disarmMarketWake(SharedRing<MarketData> &) noexcept;
@@ -124,6 +130,10 @@ private:
 using OrderChannel = SharedRing<OrderCommand>;
 using OrderResponseChannel = SharedRing<OrderResult>;
 using MarketDataChannel = SharedRing<MarketData>;
+
+// The worker sets this immutable roster before sharing the order channel.
+void setOrderParticipants(OrderChannel &channel, const std::vector<std::uint32_t> &participants);
+ParticipantSlot findParticipantSlot(const OrderChannel &channel, std::uint32_t participant) noexcept;
 
 // One publisher commits the attempted feed sequence after writing its events.
 // A changed quote is recorded even if there was no room in the live event ring.

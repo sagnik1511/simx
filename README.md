@@ -13,7 +13,8 @@ historical data through FastAPI and PostgreSQL.
 - [Run a local partition](docs/quickstart.md)
 - [Run configured partitions and REST](docs/partition-services.md)
 - [Set up PostgreSQL history and replay](docs/postgres-history.md)
-- [Run benchmarks and inspect results](docs/performance.md)
+- [See current performance by service and setup](docs/performance.md)
+- [Run benchmarks and inspect experiment history](docs/optimizations.md)
 - [Brand assets](docs/branding.md)
 
 ## Vision
@@ -471,47 +472,10 @@ make benchmarks/warmup
 
 ## Matching Engine Benchmark
 
-See the [performance record](docs/performance.md) for reproducible comparisons, profiling results, and observed regressions.
-
-The matching engine has been benchmarked with 10M operations using the current `std::list + iterator` implementation.
-
-| Operation | Average | P99 | P99.9 | Throughput |
-|---|---:|---:|---:|---:|
-| Limit matching | 332 ns | 417 ns | 500 ns | 1.12M ops/sec |
-| Cancel | 193 ns | 250 ns | 334 ns | 1.69M ops/sec |
-| Modify | 476 ns | 584 ns | 709 ns | 0.91M ops/sec |
-| Market matching | 337 ns | 417 ns | 541 ns | 1.13M ops/sec |
-
-These are local development benchmarks and are primarily useful for comparing implementations under the same environment.
-
-## Realistic Simulation
-
-A 10M-event single-instrument simulation currently sustains approximately **800K events/sec**.
-
-| Metric | Result |
-|---|---:|
-| Events | 10M |
-| Throughput | 800K events/sec |
-| Average latency | 515 ns |
-| P50 | 334 ns |
-| P90 | 875 ns |
-| P99 | 2.04 µs |
-| P99.9 | 4.96 µs |
-| Trades | 5.89M |
-| Resting orders | 1.95M |
-
-## Multi-Instrument Simulation
-
-The multi-instrument simulators exercise eight independent order books.
-
-| Simulation | Events | Instruments | Throughput | P50 | P99 | P99.9 |
-|---|---:|---:|---:|---:|---:|---:|
-| SIM3 | 10M | 8 | 774K events/sec | 334 ns | 2.79 µs | 5.96 µs |
-| SIM4 | 10M | 8 | **791K events/sec** | **292 ns** | **2.67 µs** | **6.54 µs** |
-
-SIM4's latest workload included approximately **9.30M orders, 4.31M trades, and 7.49M resting orders**.
-
-The maximum latency observed in these simulations is affected by normal OS/runtime scheduling and is therefore less representative than the percentile measurements.
+See [current engine, warmup, and simulator measurements](docs/performance.md#matching-engine-warmup-and-simulation)
+for latency and throughput. The [benchmark history](docs/optimizations.md)
+records comparisons and profiles, and the [engine guide](docs/matchingEngine.md)
+preserves the earlier simulator measurements.
 
 # Why SIMX?
 Traditional trading RL environments often simplify the market into:
@@ -615,7 +579,7 @@ and the REST layer.
 - [x] Separate shared-memory rings for orders, private results, and public events
 - [x] Private replies routed to the originating TCP session
 - [x] Sequenced public TCP trade and quote feed with quote snapshot recovery
-- [x] End-to-end single-partition tests and [loopback benchmarks](docs/performance.md#full-single-partition-loopback-benchmark)
+- [x] End-to-end single-partition tests and [loopback benchmarks](docs/optimizations.md#full-single-partition-loopback-benchmark)
 - [ ] Paced multi-instrument benchmark through the TCP services
 - [x] Configured instrument assignment to independent matching workers, with client routing via REST discovery and partition-local feed sequences
 - [x] Contract reference REST API for LTP, traded quantity, and daily traded value

@@ -11,6 +11,8 @@ Keep the partition ID alongside an exchange order ID when looking up or
 cancelling an order. Each public feed sends snapshots only for its own
 contracts.
 
+[![A client discovers ALPHA via REST and opens its TCP connections directly to partition 0. Partition 1 serves BETA independently. Both partitions supply PostgreSQL through journal ingestion.](diagrams/partition-routing.svg)](diagrams/partition-routing.svg)
+
 ## Start one or more partitions
 
 The [sample configuration](https://github.com/sagnik1511/simx/blob/main/services/partitions.example.json)
@@ -49,6 +51,9 @@ data/rest-venv/bin/python -m services.run_partitions data/partitions.json
 SIMX_CONFIG=data/partitions.json data/rest-venv/bin/python -m uvicorn \
   services.rest:create_app --factory --host 127.0.0.1 --port 8000
 ```
+
+The launcher uses the standard single-loop order gateway. For the optional
+two-worker executable, see [experimental gateway setup](order-gateway.md#experimental-two-worker-gateway).
 
 ## Reference API
 
@@ -102,6 +107,11 @@ The launcher keeps LTP files under `runtime_dir/<partition_id>/ltp/` and
 writes a native snapshot and journal per partition and trading date. REST
 reads the typed PostgreSQL tables populated by the journal ingester. Stop
 sending orders and wait for private replies before stopping the launcher.
+
+[![Opening prices come from the latest CSV or seed. Fills update LTP, and a clean close writes a dated CSV and points the latest link to it for the next session.](diagrams/ltp-session-rollover.svg)](diagrams/ltp-session-rollover.svg)
+
+At startup, the engine falls back to `ltp_seed.csv` if it cannot open
+`ltp_latest.csv`. Missing symbols start at zero.
 
 A second session with the same runtime directory, partition ID, and date
 is refused to protect existing snapshots and journals. For a fresh

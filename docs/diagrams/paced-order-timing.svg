@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 275" role="img" aria-labelledby="title desc">
+  <title id="title">Three timings for one paced order</title>
+  <desc id="desc">The example starts at a scheduled send of zero. Actual submission is one millisecond later, and the reply arrives at 2.5 milliseconds. Send lag is 1 ms, reply latency 1.5 ms, and schedule-to-reply latency 2.5 ms. These durations add per order. Their p99 values are calculated separately.</desc>
+  <style>
+    :root {
+      --canvas: #fff4df;
+      --surface: #fffdf7;
+      --ink: #172749;
+      --muted: #435370;
+      --line: #938877;
+      --blue: #1947c5;
+      --blue-bg: #e3edff;
+      --green: #17664d;
+      --green-bg: #e4f4e9;
+      --amber: #874419;
+      --amber-bg: #fff0d9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #081525;
+        --surface: #17263a;
+        --ink: #f4f7fc;
+        --muted: #c6d4e6;
+        --line: #67829d;
+        --blue: #75b8ff;
+        --blue-bg: #18334f;
+        --green: #8de4bc;
+        --green-bg: #143932;
+        --amber: #ffbc83;
+        --amber-bg: #3a2b28;
+      }
+    }
+    text { font-family: system-ui, sans-serif; fill: var(--ink); }
+    .title { font-size: 24px; font-weight: 730; }
+    .label { font-size: 18px; font-weight: 680; }
+    .detail { font-size: 16px; fill: var(--muted); }
+    .small { font-size: 15px; fill: var(--muted); }
+    .mono { font: 600 15px ui-monospace, monospace; }
+    .cap { font-size: 14px; font-weight: 760; letter-spacing: 1px; }
+    .blue-text { fill: var(--blue); }
+    .green-text { fill: var(--green); }
+    .amber-text { fill: var(--amber); }
+    .arrow { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <defs>
+    <marker id="blue-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="var(--blue)"/></marker>
+    <marker id="green-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="var(--green)"/></marker>
+    <marker id="amber-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="var(--amber)"/></marker>
+  </defs>
+  <rect width="760" height="275" rx="20" fill="var(--canvas)"/>
+  <text x="24" y="42" class="title" text-anchor="start">Three timings for one paced order</text>
+  <text x="24" y="69" class="detail" text-anchor="start">Illustrative timestamps from the client clock</text>
+  <text x="108" y="106" class="label" text-anchor="middle">Scheduled send</text>
+  <text x="108" y="128" class="mono" text-anchor="middle">0 ms</text>
+  <text x="326" y="106" class="label" text-anchor="middle">Actual submission</text>
+  <text x="326" y="128" class="mono" text-anchor="middle">1.0 ms</text>
+  <text x="653" y="106" class="label" text-anchor="middle">Reply received</text>
+  <text x="653" y="128" class="mono" text-anchor="middle">2.5 ms</text>
+  <path d="M108 148H653" class="arrow" stroke="var(--muted)"/>
+  <circle cx="108" cy="148" r="6" fill="var(--blue)" stroke="var(--blue)" stroke-width="2"/>
+  <circle cx="326" cy="148" r="6" fill="var(--blue)" stroke="var(--blue)" stroke-width="2"/>
+  <circle cx="653" cy="148" r="6" fill="var(--blue)" stroke="var(--blue)" stroke-width="2"/>
+  <path d="M108 175H326" class="arrow" stroke="var(--amber)" marker-end="url(#amber-arrow)" marker-start="url(#amber-arrow)"/>
+  <text x="217" y="199" class="detail amber-text" text-anchor="middle">Send lag  1.0 ms</text>
+  <path d="M326 175H653" class="arrow" stroke="var(--blue)" marker-end="url(#blue-arrow)" marker-start="url(#blue-arrow)"/>
+  <text x="489" y="199" class="detail blue-text" text-anchor="middle">Reply latency  1.5 ms</text>
+  <path d="M108 216H653" class="arrow" stroke="var(--green)" marker-end="url(#green-arrow)" marker-start="url(#green-arrow)"/>
+  <text x="380" y="239" class="detail green-text" text-anchor="middle">Schedule-to-reply latency  2.5 ms</text>
+  <text x="380" y="262" class="small" text-anchor="middle">The intervals add per order. Their p99 values are computed separately.</text>
+</svg>

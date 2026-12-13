@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 364" role="img" aria-labelledby="title desc">
+  <title id="title">A journal checkpoint waits for both commits</title>
+  <desc id="desc">The ingester locks the runtime, date, and partition in refdata and reads one batch from its durable checkpoint. It writes backoffice and market data concurrently. If both commits succeed, the refdata transaction commits with the new offset. When one downstream commit fails, the offset stays at its previous value and replay skips rows that already committed.</desc>
+  <style>
+    :root {
+      --canvas: #fff4df;
+      --surface: #fffdf7;
+      --ink: #172749;
+      --muted: #435370;
+      --line: #938877;
+      --blue: #1947c5;
+      --blue-bg: #e3edff;
+      --green: #17664d;
+      --green-bg: #e4f4e9;
+      --amber: #874419;
+      --amber-bg: #fff0d9;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #081525;
+        --surface: #17263a;
+        --ink: #f4f7fc;
+        --muted: #c6d4e6;
+        --line: #67829d;
+        --blue: #75b8ff;
+        --blue-bg: #18334f;
+        --green: #8de4bc;
+        --green-bg: #143932;
+        --amber: #ffbc83;
+        --amber-bg: #3a2b28;
+      }
+    }
+    text { font-family: system-ui, sans-serif; fill: var(--ink); }
+    .title { font-size: 24px; font-weight: 730; }
+    .label { font-size: 18px; font-weight: 680; }
+    .detail { font-size: 16px; fill: var(--muted); }
+    .small { font-size: 15px; fill: var(--muted); }
+    .mono { font: 600 15px ui-monospace, monospace; }
+    .cap { font-size: 14px; font-weight: 760; letter-spacing: 1px; }
+    .blue-text { fill: var(--blue); }
+    .green-text { fill: var(--green); }
+    .amber-text { fill: var(--amber); }
+    .arrow { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <defs>
+    <marker id="blue-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="var(--blue)"/></marker>
+    <marker id="green-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 8 4 0 8Z" fill="var(--green)"/></marker>
+  </defs>
+  <rect width="760" height="364" rx="20" fill="var(--canvas)"/>
+  <text x="24" y="42" class="title" text-anchor="start">A journal checkpoint waits for both commits</text>
+  <rect x="24" y="113" width="193" height="100" rx="12" fill="var(--surface)" stroke="var(--line)"/>
+  <text x="38" y="139" class="label" text-anchor="start">Read one batch</text>
+  <text x="38" y="163" class="detail" text-anchor="start">Start at saved offset</text>
+  <text x="38" y="184" class="detail" text-anchor="start">Hold refdata lock</text>
+  <rect x="277" y="67" width="213" height="77" rx="12" fill="var(--blue-bg)" stroke="var(--blue)"/>
+  <text x="291" y="93" class="label" text-anchor="start">Backoffice</text>
+  <text x="291" y="117" class="detail" text-anchor="start">Private events and fills</text>
+  <rect x="277" y="187" width="213" height="77" rx="12" fill="var(--blue-bg)" stroke="var(--blue)"/>
+  <text x="291" y="213" class="label" text-anchor="start">Market data</text>
+  <text x="291" y="237" class="detail" text-anchor="start">Trades, quotes, totals</text>
+  <rect x="552" y="113" width="184" height="100" rx="12" fill="var(--green-bg)" stroke="var(--green)"/>
+  <text x="566" y="139" class="label" text-anchor="start">Advance offset</text>
+  <text x="566" y="163" class="detail" text-anchor="start">Commit refdata only</text>
+  <text x="566" y="184" class="detail" text-anchor="start">after both commits</text>
+  <path d="M217 159H242V105H277" class="arrow" stroke="var(--blue)" marker-end="url(#blue-arrow)"/>
+  <path d="M242 159V224H277" class="arrow" stroke="var(--blue)" marker-end="url(#blue-arrow)"/>
+  <path d="M490 105H520V159H552" class="arrow" stroke="var(--green)" marker-end="url(#green-arrow)"/>
+  <path d="M490 224H520V159" class="arrow" stroke="var(--green)"/>
+  <text x="386" y="169" class="small" text-anchor="middle">Parallel transactions</text>
+  <rect x="24" y="282" width="712" height="63" rx="12" fill="var(--amber-bg)" stroke="var(--amber)"/>
+  <text x="38" y="308" class="label" text-anchor="start">If either write fails</text>
+  <text x="38" y="332" class="detail" text-anchor="start">Replay starts at the old offset. Already committed rows are skipped.</text>
+</svg>

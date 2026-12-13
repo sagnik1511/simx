@@ -1,5 +1,7 @@
 # SIMX Matching Engine
 
+See [current engine measurements](performance.md#matching-engine-warmup-and-simulation) for the latest timings. The [matching engine battle test](performance.md#matching-engine-battle-test) checks mixed workloads against a reference book. The benchmarks below also preserve earlier experiments.
+
 ## Overview
 
 The SIMX Matching Engine is the exchange core responsible for maintaining a Central Limit Order Book (CLOB), processing orders, matching liquidity, generating trades, and maintaining order state.
@@ -407,6 +409,8 @@ The `orderIdx` entry must therefore be updated whenever the order moves.
 If an order remains at the same price, the implementation can avoid unnecessary price-level movement depending on the modification semantics.
 
 ---
+
+[![A rejected replace leaves the original order in place. A valid replace keeps its ID, re-enters matching, and places any remainder at the back of its price level.](diagrams/replace-order.svg)](diagrams/replace-order.svg)
 
 ## 11. Matching
 

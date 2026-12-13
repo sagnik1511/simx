@@ -1,5 +1,6 @@
 #include "../include/ipc/orderChannel.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
@@ -20,7 +21,9 @@ constexpr std::uint32_t channelMagic =
     std::is_same_v<Record, OrderCommand> ? 0x53494d58 :
     std::is_same_v<Record, OrderResult> ? 0x53494d52 : 0x53494d4d;
 template <typename Record>
-constexpr std::uint32_t channelVersion = std::is_same_v<Record, MarketData> ? 5 : 3;
+constexpr std::uint32_t channelVersion =
+    std::is_same_v<Record, MarketData> ? 5 :
+    std::is_same_v<Record, OrderCommand> ? 4 : 3;
 static_assert((OrderChannel::capacity & (OrderChannel::capacity - 1)) == 0);
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
@@ -71,6 +74,12 @@ struct SharedQuote {
 
 template <typename Record>
 struct SharedRing<Record>::State : RingState<Record> {};
+
+template <>
+struct SharedRing<OrderCommand>::State : RingState<OrderCommand> {
+  alignas(128) std::array<std::uint32_t, maxPartitionParticipants> participants{};
+  std::atomic<std::uint32_t> participantCount{0};
+};
 
 template <>
 struct SharedRing<MarketData>::State : RingState<MarketData> {
@@ -186,6 +195,24 @@ bool SharedRing<Record>::tryReceive(Record &record) noexcept {
   record = state.records[read & (capacity - 1)];
   state.readPosition.store(read + 1, std::memory_order_release);
   return true;
+}
+
+void setOrderParticipants(OrderChannel &channel, const std::vector<std::uint32_t> &participants) {
+  auto &state = *channel.state_;
+  if (participants.size() > state.participants.size()) {
+    throw std::invalid_argument("Too many order channel participants");
+  }
+  std::copy(participants.begin(), participants.end(), state.participants.begin());
+  state.participantCount.store(static_cast<std::uint32_t>(participants.size()),
+                               std::memory_order_release);
+}
+
+ParticipantSlot findParticipantSlot(const OrderChannel &channel, std::uint32_t participant) noexcept {
+  const auto &state = *channel.state_;
+  const auto begin = state.participants.begin();
+  const auto end = begin + state.participantCount.load(std::memory_order_acquire);
+  const auto found = std::find(begin, end, participant);
+  return found == end ? invalidParticipantSlot : static_cast<ParticipantSlot>(found - begin);
 }
 
 bool commitMarketData(MarketDataChannel &channel, std::uint64_t sequence,

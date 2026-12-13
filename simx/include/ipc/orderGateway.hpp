@@ -114,6 +114,12 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
                      const GatewayOptions &options = {},
                      OrderResponseChannel *responses = nullptr, int responseControl = -1);
 
+#ifdef SIMX_SHARDED_ORDER_GATEWAY
+void runShardedOrderGateway(int listener, int control, OrderChannel &orders,
+                            const std::vector<ParticipantCredential> &credentials,
+                            OrderResponseChannel &responses, int responseControl);
+#endif
+
 } // namespace simx::ipc
 
 #endif

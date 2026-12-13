@@ -106,11 +106,13 @@ struct LiveOrder {
   LiveOrder(std::uint64_t id, Side side, const OrderCommand &command)
       : order(id, side, OrderType::LIMIT, command.priceTicks, command.quantity,
               command.gatewayReceiveNs),
-        participantId(command.participantId), instrumentId(command.instrumentId) {}
+        participantId(command.participantId), instrumentId(command.instrumentId),
+        participantSlot(command.participantSlot) {}
 
   Order order;
   std::uint32_t participantId;
   Instrument instrumentId;
+  simx::ParticipantSlot participantSlot;
 };
 
 ResponseStatus responseStatus(OrderStatus status) {
@@ -179,7 +181,8 @@ public:
     result.action = command.action;
 
     if (command.participantId == 0 || command.instrumentId >= allowed_.size() ||
-        !allowed_[command.instrumentId] || (snapshot_ && !snapshot_->contains(command.participantId))) {
+        !allowed_[command.instrumentId] ||
+        (snapshot_ && !snapshot_->matchesParticipant(command.participantSlot, command.participantId))) {
       return reject(result, RejectReason::InvalidCommand);
     }
 
@@ -294,7 +297,7 @@ private:
         quantity, std::numeric_limits<std::uint64_t>::max()));
   }
 
-  void retireFilledCounterparties(const OrderResult &result) {
+  void retireFilledCounterparties(const OrderCommand &command, const OrderResult &result) {
     const bool updateSnapshot = snapshot_ && !trades_.empty();
     if (updateSnapshot) {
       snapshot_->beginFills();
@@ -307,10 +310,12 @@ private:
         const auto &resting = entry->second;
         if (updateSnapshot) {
           const bool aggressorBought = trade.buyOrderId == orderId;
-          const auto buyer = aggressorBought ? result.participantId : resting.participantId;
-          const auto seller = aggressorBought ? resting.participantId : result.participantId;
-          snapshot_->recordFill(trade, result.instrumentId, buyer, seller);
+          const auto buyerSlot = aggressorBought ? command.participantSlot : resting.participantSlot;
+          const auto sellerSlot = aggressorBought ? resting.participantSlot : command.participantSlot;
+          snapshot_->recordFill(trade, result.instrumentId, buyerSlot, sellerSlot);
           if (journal_) {
+            const auto buyer = aggressorBought ? result.participantId : resting.participantId;
+            const auto seller = aggressorBought ? resting.participantId : result.participantId;
             journal_->append({simx::JournalKind::Trade, {
                 trade.tradeId, trade.ts, result.instrumentId, trade.price, trade.quantity,
                 buyer, seller, trade.buyOrderId, trade.sellOrderId, result.ingressSequence}});
@@ -342,7 +347,7 @@ private:
       setOutcome(result, response);
       result.orderId = id;
       result.filledQuantity = response.filledQuantity;
-      retireFilledCounterparties(result);
+      retireFilledCounterparties(command, result);
       return result;
     }
 
@@ -352,7 +357,7 @@ private:
     result.orderId = id;
     result.filledQuantity = response.filledQuantity;
     result.workingQuantity = response.remainingQuantity;
-    retireFilledCounterparties(result);
+    retireFilledCounterparties(command, result);
     if (result.workingQuantity == 0) {
       liveOrders_.erase(entry);
     } else {
@@ -393,7 +398,7 @@ private:
       removeQuoteVolume(command.instrumentId, order.side, oldPrice, oldWorkingQuantity);
       result.filledQuantity = response.filledQuantity;
       result.workingQuantity = response.remainingQuantity;
-      retireFilledCounterparties(result);
+      retireFilledCounterparties(command, result);
       if (result.workingQuantity == 0) {
         liveOrders_.erase(entry);
       } else {
@@ -523,6 +528,7 @@ void run(const char *orderPath, const char *responsePath, const std::string &dat
                         snapshot ? &*snapshot : nullptr, journal ? &*journal : nullptr);
   std::filesystem::create_directories(ltpDirectory);
   auto orders = OrderChannel::create();
+  setOrderParticipants(orders, participants);
   auto responses = OrderResponseChannel::create();
   ControlListener responseListener(responsePath);
   ControlListener orderListener(orderPath);

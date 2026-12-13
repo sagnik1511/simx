@@ -19,6 +19,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <system_error>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -245,9 +246,11 @@ void printStats(const char *name, Runs &runs) {
 } // namespace
 
 int main(int argc, char **argv) try {
-  require(argc == 6 || argc == 8 || argc == 9,
-          "Usage: full_partition ORDER_PORT PUBLIC_PORT SENDERS ORDERS_PER_SENDER SUBSCRIBERS "
-          "[INSTRUMENT REPLY_SAMPLES_FILE [PARTICIPANT_OFFSET]]");
+  require(argc == 6 || (argc >= 8 && argc <= 11),
+          "Usage: full_partition ORDER_PORT PUBLIC_PORT SENDERS "
+          "ORDERS_PER_SENDER SUBSCRIBERS "
+          "[INSTRUMENT REPLY_SAMPLES_FILE [PARTICIPANT_OFFSET [MAX_IN_FLIGHT "
+          "[slow-maker]]]]");
   const auto orderPort = static_cast<std::uint16_t>(number(argv[1], 65535));
   const auto publicPort = static_cast<std::uint16_t>(number(argv[2], 65535));
   const auto senders = number(argv[3], 64);
@@ -257,8 +260,12 @@ int main(int argc, char **argv) try {
   const auto instrument = static_cast<std::uint16_t>(
       argc >= 8 ? number(argv[6], INSTRUMENT_REGISTRY_SIZE - 1, 0) : 0);
   const auto snapshotQuotes = argc >= 8 ? 1 : INSTRUMENT_REGISTRY_SIZE;
-  const bool includeReplyEpochs = argc == 9;
+  const bool includeReplyEpochs = argc >= 9;
   const auto participantOffset = includeReplyEpochs ? number(argv[8], 180, 0) : 0;
+  const auto maxInFlight = argc >= 10 ? number(argv[9], 64) : 1;
+  const bool slowMaker = argc == 11;
+  require(!slowMaker || std::string_view(argv[10]) == "slow-maker",
+          "Unknown reader option");
   const std::uint64_t initialQuantity = (static_cast<std::uint64_t>(count) * (count + 1)) / 2
                                         + senders + 1;
   std::vector<std::unique_ptr<Feed>> feeds;
@@ -312,9 +319,23 @@ int main(int argc, char **argv) try {
       return measurePublic(*feed, sent, initialQuantity - senders);
     }));
   }
+  Runs makerTimes;
+  constexpr std::size_t slowMakerBatch = 1024;
+  constexpr auto slowMakerPause = std::chrono::milliseconds(100);
+  if (slowMaker) {
+    makerTimes.reserve(count);
+  }
   auto makerReader = std::async(std::launch::async, [&] {
     for (std::size_t i = 0; i < count; ++i) {
+      if (slowMaker && i != 0 && i % slowMakerBatch == 0) {
+        std::this_thread::sleep_for(slowMakerPause);
+      }
       const auto fill = receiveFill(maker, instrument, OrderSide::Sell);
+      if (slowMaker) {
+        const auto observed = nowNano();
+        require(observed >= fill.eventNs, "Maker fill timestamp differs");
+        makerTimes.push_back(observed - fill.eventNs);
+      }
       require(fill.tradeId == senders + i + 1 &&
                   fill.orderId == makerOrder.orderId,
               "Maker missed a private fill");
@@ -323,13 +344,21 @@ int main(int argc, char **argv) try {
   for (std::size_t client = 0; client < senders; ++client) {
     writers.push_back(std::async(std::launch::async, [&, client] {
       auto &session = clients[client];
-      for (std::size_t n = 0; n < perSender; ++n) {
-        const auto index = client * perSender + n;
+      const auto first = client * perSender;
+      const auto submit = [&](std::size_t offset) {
+        const auto index = first + offset;
         const auto quantity = index + 1;
         const ClientNewMarketOrder order{quantity, instrument, OrderSide::Buy, quantity};
-        const auto start = steadyNs();
-        sent[index].store(start, std::memory_order_release);
+        sent[index].store(steadyNs(), std::memory_order_release);
         session.submit(order);
+      };
+      auto submitted = std::min(maxInFlight, perSender);
+      for (std::size_t n = 0; n < submitted; ++n) {
+        submit(n);
+      }
+      for (std::size_t n = 0; n < perSender; ++n) {
+        const auto index = first + n;
+        const auto quantity = index + 1;
         const auto fill = receiveFill(session, instrument, OrderSide::Buy);
         const auto reply = receiveResult(session);
         const auto observed = steadyNs();
@@ -342,10 +371,14 @@ int main(int argc, char **argv) try {
                 fill.orderId == reply.orderId && fill.quantity == quantity &&
                 fill.ingressSequence == reply.ingressSequence,
             "Private order result or fill differs");
-        orderToReply[index] = observed - start;
+        orderToReply[index] =
+            observed - sent[index].load(std::memory_order_relaxed);
         engineToReply[index] = observedEpoch - reply.responseNs;
         if (includeReplyEpochs) {
           replyEpochs[index] = observedEpoch;
+        }
+        if (submitted < perSender) {
+          submit(submitted++);
         }
       }
     }));
@@ -380,6 +413,10 @@ int main(int argc, char **argv) try {
     }
     samples.close();
     require(static_cast<bool>(samples), "Could not write benchmark reply samples");
+  }
+  if (slowMaker) {
+    printStats("slow_maker_fill_delivery", makerTimes);
+    std::cout << "slow_maker_pauses," << (count - 1) / slowMakerBatch << '\n';
   }
   printStats("order_to_reply", orderToReply);
   printStats("order_to_public_trade", publicTimings.clientToTrade);

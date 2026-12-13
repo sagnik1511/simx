@@ -23,13 +23,17 @@ struct GatewayShard {
   }
 };
 
+template <std::size_t Workers>
 void sequenceOrders(int control, int responseControl, OrderChannel &orders,
-                    OrderResponseChannel &responses, std::array<GatewayShard, 2> &shards) {
-  pollfd peers[]{{control, POLLIN, 0}, {responseControl, POLLIN, 0},
-                 {shards[0].controls[0].get(), POLLIN, 0},
-                 {shards[1].controls[0].get(), POLLIN, 0}};
+                    OrderResponseChannel &responses,
+                    std::array<GatewayShard, Workers> &shards) {
+  std::array<pollfd, Workers + 2> peers{
+      {{control, POLLIN, 0}, {responseControl, POLLIN, 0}}};
+  for (std::size_t index = 0; index < Workers; ++index) {
+    peers[index + 2] = {shards[index].controls[0].get(), POLLIN, 0};
+  }
   auto nextControlCheck = Clock::time_point::min();
-  std::array<std::optional<OrderCommand>, 2> heads;
+  std::array<std::optional<OrderCommand>, Workers> heads;
   std::optional<OrderEvent> pendingReply;
   std::uint64_t sequence = 0;
   unsigned idleSpins = 0;
@@ -40,7 +44,7 @@ void sequenceOrders(int control, int responseControl, OrderChannel &orders,
     if (++controlChecks == 64) {
       controlChecks = 0;
       if (const auto now = Clock::now(); now >= nextControlCheck) {
-        if (waitForEvents(peers, 4, 0) != 0) {
+        if (waitForEvents(peers.data(), peers.size(), 0) != 0) {
           return;
         }
         nextControlCheck = now + std::chrono::microseconds(100);
@@ -56,9 +60,9 @@ void sequenceOrders(int control, int responseControl, OrderChannel &orders,
         }
         pendingReply = reply;
       }
-      const auto shard = pendingReply->sessionId >> 31;
+      const auto shard = pendingReply->sessionId >> workerShift<Workers>;
       auto reply = *pendingReply;
-      reply.sessionId &= ~shardBit;
+      reply.sessionId &= localSessionMask<Workers>;
       if (!shards[shard].replies.trySend(reply)) {
         break;
       }
@@ -73,23 +77,28 @@ void sequenceOrders(int control, int responseControl, OrderChannel &orders,
       worked = true;
     }
     for (std::size_t count = 0; count < 16; ++count) {
-      for (std::size_t index = 0; index < shards.size(); ++index) {
+      // Compare visible heads only. Each socket loop retains its own FIFO.
+      std::size_t shard = Workers;
+      for (std::size_t index = 0; index < Workers; ++index) {
         if (!heads[index]) {
           OrderCommand command;
           if (shards[index].orders.tryReceive(command)) {
             heads[index] = command;
           }
         }
+        if (heads[index] &&
+            (shard == Workers ||
+             heads[index]->gatewayReceiveNs < heads[shard]->gatewayReceiveNs)) {
+          shard = index;
+        }
       }
-      if (!heads[0] && !heads[1]) {
+      if (shard == Workers) {
         break;
       }
-      // Compare visible heads only. Each socket loop retains its own FIFO.
-      const std::size_t shard = !heads[0] ||
-          (heads[1] && heads[1]->gatewayReceiveNs < heads[0]->gatewayReceiveNs);
       auto command = *heads[shard];
       command.ingressSequence = sequence + 1;
-      command.sessionId |= shard == 1 ? shardBit : 0;
+      command.sessionId |= static_cast<std::uint32_t>(shard)
+                           << workerShift<Workers>;
       if (!orders.trySend(command)) {
         break;
       }
@@ -107,20 +116,23 @@ void sequenceOrders(int control, int responseControl, OrderChannel &orders,
   }
 }
 
-} // namespace
-
-void runShardedOrderGateway(int listener, int control, OrderChannel &orders,
-                             const std::vector<ParticipantCredential> &credentials,
-                             OrderResponseChannel &responses, int responseControl) {
-  ClientCounts counts{0, 0};
-  std::array<GatewayShard, 2> shards;
-  GatewayOptions options;
-  options.maxClients /= shards.size();
+template <std::size_t Workers>
+void runShards(int listener, int control, OrderChannel &orders,
+               const std::vector<ParticipantCredential> &credentials,
+               OrderResponseChannel &responses, int responseControl) {
+  ClientCounts<Workers> counts;
+  for (auto &count : counts) {
+    std::atomic_init(&count, std::size_t{0});
+  }
+  std::array<GatewayShard, Workers> shards;
   for (std::size_t index = 0; index < shards.size(); ++index) {
     auto &shard = shards[index];
     shard.loop = std::async(std::launch::async, [&, index] {
       auto &local = shards[index];
       Socket controlSocket(std::move(local.controls[1]));
+      GatewayOptions options;
+      const auto total = options.maxClients;
+      options.maxClients = total / Workers + (index < total % Workers);
       runSocketLoop(listener, controlSocket.get(), local.orders, credentials, options,
                     &local.replies, -1, orders, counts, index, local.replyWake);
     });
@@ -131,5 +143,22 @@ void runShardedOrderGateway(int listener, int control, OrderChannel &orders,
   }
   for (auto &shard : shards) {
     shard.loop.get();
+  }
+}
+
+} // namespace
+
+void runShardedOrderGateway(
+    int listener, int control, OrderChannel &orders,
+    const std::vector<ParticipantCredential> &credentials,
+    OrderResponseChannel &responses, int responseControl, std::size_t workers) {
+  if (workers == 2) {
+    runShards<2>(listener, control, orders, credentials, responses,
+                 responseControl);
+  } else if (workers == 3) {
+    runShards<3>(listener, control, orders, credentials, responses,
+                 responseControl);
+  } else {
+    throw std::invalid_argument("Expected two or three gateway workers");
   }
 }

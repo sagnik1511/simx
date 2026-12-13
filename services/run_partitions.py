@@ -46,10 +46,16 @@ def wait_until(processes: list[subprocess.Popen], seconds: float):
         process.stdout.close()
 
 
-def run(config: Config, *, sharded_gateway: bool = False):
+def run(config: Config, *, sharded_gateway: bool = False, gateway_workers: int = 1):
     """Launch each partition in dependency order and drain workers on shutdown."""
-    gateway = config.bin_dir / ("order-transport-sharded" if sharded_gateway else "order-transport")
-    if sharded_gateway and not gateway.is_file():
+    if sharded_gateway:
+        gateway_workers = 2
+    if gateway_workers not in (1, 2, 3):
+        raise ValueError("Expected one, two, or three gateway workers")
+    gateway = config.bin_dir / (
+        "order-transport-sharded" if gateway_workers > 1 else "order-transport"
+    )
+    if gateway_workers > 1 and not gateway.is_file():
         raise ValueError("Build the experimental gateway with make order-transport-sharded")
     participants = ",".join(map(str, load_credentials(config.credentials_file)))
     for partition in config.partitions:
@@ -108,13 +114,13 @@ def run(config: Config, *, sharded_gateway: bool = False):
                         str(partition.order_port),
                         config.credentials_file,
                         egress,
+                        *([str(gateway_workers)] if gateway_workers > 1 else []),
                     ],
                     "Listening on",
                 )
                 print(f"Partition {partition.partition_id} ready", flush=True)
 
-            children = orders + feeds + workers
-            while all(process.poll() is None for process in children):
+            while all(process.poll() is None for process in (*orders, *feeds, *workers)):
                 time.sleep(0.1)
             raise RuntimeError("A partition service exited")
         except KeyboardInterrupt:
@@ -133,19 +139,36 @@ def interrupt(_signal, _frame):
     raise KeyboardInterrupt
 
 
+def add_gateway_worker_arguments(parser: argparse.ArgumentParser):
+    """Accept the gateway worker count and its legacy two-worker alias."""
+    workers = parser.add_mutually_exclusive_group()
+    workers.add_argument(
+        "--gateway-workers",
+        type=int,
+        choices=(1, 2, 3),
+        default=1,
+        help="Socket workers per partition",
+    )
+    workers.add_argument(
+        "--sharded-gateway",
+        dest="gateway_workers",
+        action="store_const",
+        const=2,
+        help="Alias for --gateway-workers 2",
+    )
+
+
 def main():
     """Load the partition configuration and run the native services."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
-    parser.add_argument(
-        "--sharded-gateway", action="store_true", help="Use the experimental two-worker gateway"
-    )
+    add_gateway_worker_arguments(parser)
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupt)
     binaries = bin_path()
     run(
         load_config(args.config, NativeSnapshots(binaries), binaries),
-        sharded_gateway=args.sharded_gateway,
+        gateway_workers=args.gateway_workers,
     )
 
 

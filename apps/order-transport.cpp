@@ -155,8 +155,9 @@ std::vector<ParticipantCredential> loadCredentials(const char *path) {
   return credentials;
 }
 
-void gateway(const char *path, std::string_view portText, const char *credentialsPath,
-             const char *responsePath) {
+void gateway(const char *path, std::string_view portText,
+             const char *credentialsPath, const char *responsePath,
+             [[maybe_unused]] std::size_t workers = 2) {
   std::uint16_t port = 0;
   const auto parsed = std::from_chars(portText.data(), portText.data() + portText.size(), port);
   if (parsed.ec != std::errc{} || parsed.ptr != portText.data() + portText.size() || port == 0) {
@@ -188,8 +189,8 @@ void gateway(const char *path, std::string_view portText, const char *credential
   OpenSocket listener(openOrderListener(port));
   std::cout << "Listening on 127.0.0.1:" << port << std::endl;
 #ifdef SIMX_SHARDED_ORDER_GATEWAY
-  runShardedOrderGateway(listener.get(), peer.get(), channel, credentials, *responses,
-                         responsePeer->get());
+  runShardedOrderGateway(listener.get(), peer.get(), channel, credentials,
+                         *responses, responsePeer->get(), workers);
 #else
   runOrderGateway(listener.get(), peer.get(), channel, credentials, {},
                   responses ? &*responses : nullptr, responsePeer ? responsePeer->get() : -1);
@@ -202,15 +203,30 @@ int main(int argc, char **argv) try {
   if (argc == 3 && std::string_view(argv[1]) == "receive") {
     receiveOrders(argv[2]);
 #ifdef SIMX_SHARDED_ORDER_GATEWAY
-  } else if (argc == 6 && std::string_view(argv[1]) == "gateway") {
+  } else if ((argc == 6 || argc == 7) &&
+             std::string_view(argv[1]) == "gateway") {
+    std::size_t workers = 2;
+    if (argc == 7) {
+      const std::string_view value(argv[6]);
+      const auto parsed =
+          std::from_chars(value.data(), value.data() + value.size(), workers);
+      if (parsed.ec != std::errc{} ||
+          parsed.ptr != value.data() + value.size() ||
+          (workers != 2 && workers != 3)) {
+        throw std::invalid_argument("Expected two or three gateway workers");
+      }
+    }
+    gateway(argv[2], argv[3], argv[4], argv[5], workers);
 #else
   } else if ((argc == 5 || argc == 6) && std::string_view(argv[1]) == "gateway") {
-#endif
     gateway(argv[2], argv[3], argv[4], argc == 6 ? argv[5] : nullptr);
+#endif
   } else {
     std::cerr << "Usage: " << argv[0] << " receive CONTROL_SOCKET\n"
 #ifdef SIMX_SHARDED_ORDER_GATEWAY
-              << "       " << argv[0] << " gateway CONTROL_SOCKET TCP_PORT CREDENTIALS_FILE RESPONSE_SOCKET\n";
+              << "       " << argv[0]
+              << " gateway CONTROL_SOCKET TCP_PORT CREDENTIALS_FILE "
+                 "RESPONSE_SOCKET [WORKERS]\n";
 #else
               << "       " << argv[0] << " gateway CONTROL_SOCKET TCP_PORT CREDENTIALS_FILE [RESPONSE_SOCKET]\n";
 #endif

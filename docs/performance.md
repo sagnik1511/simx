@@ -35,7 +35,7 @@ step-five row uses the same valid raw order price as the step-one row.
 Startup measures launching the partition service process through its
 readiness line, including book warmup and local service handoffs. The cold
 session fixture used a new runtime directory each time. The experimental
-gateway requires [explicit opt-in](order-gateway.md#experimental-two-worker-gateway).
+gateway requires [explicit opt-in](order-gateway.md#experimental-sharded-gateway).
 
 Per-process CPU under paced load is reported in the next section.
 

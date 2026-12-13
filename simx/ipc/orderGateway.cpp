@@ -714,8 +714,17 @@ int openOrderListener(std::uint16_t port) {
 #ifdef SIMX_SHARDED_ORDER_GATEWAY
 namespace {
 
-constexpr std::uint32_t shardBit = std::uint32_t{1} << 31;
-using ClientCounts = std::array<std::atomic<std::size_t>, 2>;
+// The sequencer keeps the socket worker in the upper bits of the internal
+// session ID. A two-worker gateway keeps its existing one-bit encoding.
+template <std::size_t Workers>
+constexpr unsigned workerShift = Workers == 2 ? 31 : 30;
+
+template <std::size_t Workers>
+constexpr std::uint32_t localSessionMask =
+    (std::uint32_t{1} << workerShift<Workers>)-1;
+
+template <std::size_t Workers>
+using ClientCounts = std::array<std::atomic<std::size_t>, Workers>;
 
 bool socketWorkerClosed(const pollfd &control) {
   if (!(control.revents & socketEvents)) {
@@ -732,11 +741,13 @@ bool socketWorkerClosed(const pollfd &control) {
   return received == 0 || (received < 0 && errno != EAGAIN && errno != EWOULDBLOCK);
 }
 
+template <std::size_t Workers>
 void runSocketLoop(int listener, int control, OrderChannel &channel,
                    const std::vector<ParticipantCredential> &credentials,
-                   const GatewayOptions &options, OrderResponseChannel *responses,
-                   int responseControl, const OrderChannel &roster,
-                   ClientCounts &counts, std::size_t shard, std::atomic<bool> &replyWake) {
+                   const GatewayOptions &options,
+                   OrderResponseChannel *responses, int responseControl,
+                   const OrderChannel &roster, ClientCounts<Workers> &counts,
+                   std::size_t shard, std::atomic<bool> &replyWake) {
 #else
 void runOrderGateway(int listener, int control, OrderChannel &channel,
                      const std::vector<ParticipantCredential> &credentials,
@@ -1028,8 +1039,10 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
 #ifdef SIMX_SHARDED_ORDER_GATEWAY
     publishClientCount();
     if (!pending && (events[1].revents & POLLIN) &&
-        clients.size() <= counts[1 - shard].load(std::memory_order_relaxed)) {
-      if (lastSessionId >= shardBit - 1) {
+        std::all_of(counts.begin(), counts.end(), [&](const auto &count) {
+          return clients.size() <= count.load(std::memory_order_relaxed);
+        })) {
+      if (lastSessionId >= localSessionMask<Workers>) {
         throw std::overflow_error("TCP shard session IDs exhausted");
       }
       if (!acceptClients(listener, clients, options.maxClients, lastSessionId, responses != nullptr)) {

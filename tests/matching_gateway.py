@@ -64,7 +64,7 @@ def kill_children(children):
 
 
 # Assertions follow one session in wire order and share its clients.
-def run(bin_dir, directory, private_tcp=False, gateway_program="order-transport"):  # pylint: disable=too-many-locals,too-many-statements
+def run(bin_dir, directory, private_tcp=False, *, workers=1):  # pylint: disable=too-many-locals,too-many-statements
     """Exercise matching, private result routing, public events, and closing prices."""
     orders = directory / "orders"
     responses = directory / "responses"
@@ -97,6 +97,9 @@ def run(bin_dir, directory, private_tcp=False, gateway_program="order-transport"
         public_reader = start("matching-gateway", "public", public_path) if private_tcp else None
         consumer = None if private_tcp else start("matching-gateway", "responses", responses)
         response_args = [responses] if private_tcp else []
+        gateway_program = "order-transport-sharded" if workers > 1 else "order-transport"
+        if workers > 1:
+            response_args.append(workers)
         gateway = start(gateway_program, "gateway", orders, port, credentials, *response_args)
         expect(b"Listening" in read_line(gateway), "TCP gateway is ready")
 
@@ -342,10 +345,10 @@ def main():
     parser.add_argument("bin_dir", type=Path)
     parser.add_argument("--sharded", action="store_true", help="Test the experimental gateway")
     args = parser.parse_args()
-    gateway = "order-transport-sharded" if args.sharded else "order-transport"
-    for use_private_tcp in (True,) if args.sharded else (False, True):
+    scenarios = ((True, 2), (True, 3)) if args.sharded else ((False, 1), (True, 1))
+    for use_private_tcp, workers in scenarios:
         with tempfile.TemporaryDirectory(dir="/tmp") as temporary:
-            run(args.bin_dir.resolve(), Path(temporary), use_private_tcp, gateway)
+            run(args.bin_dir.resolve(), Path(temporary), use_private_tcp, workers=workers)
     print("Matching, SHM results, private TCP routing and public market data passed")
 
 

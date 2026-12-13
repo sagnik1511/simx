@@ -223,22 +223,24 @@ The receiver prints one record with an ingress sequence and receive timestamp.
 The Unix socket is used for the SHM descriptor handoff and peer lifetime.
 Stopping the gateway lets the receiver drain the shared ring and exit.
 
-## Experimental two-worker gateway
+## Experimental sharded gateway
 
-The standard launcher uses the single-loop gateway. Build and select the
-separate executable explicitly to try the two-worker gateway on a node.
+The standard launcher uses the single-loop gateway. The sharded executable
+supports two or three socket workers per partition.
 
 ```sh
 make partition-services order-transport-sharded
-python -m services.run_partitions --sharded-gateway CONFIG_JSON
+python -m services.run_partitions CONFIG_JSON --gateway-workers 3
 ```
 
-The flag selects the experimental gateway for every partition in that
-launcher invocation. Omit it for the default one-loop gateway. Both executables
-use the existing TCP order protocol and partition SHM channels. When starting
-the experimental executable directly, supply the response control socket.
+The flag selects the socket worker count for every partition in that
+launcher invocation. `--sharded-gateway` is an alias for
+`--gateway-workers 2`. Both executables use the existing TCP order
+protocol and partition SHM channels. When starting the sharded executable
+directly, supply the response control socket and optionally append the
+worker count. The direct executable defaults to two workers.
 
-The experimental gateway uses two socket-owning threads and one sequencer.
+The sharded gateway uses two or three socket-owning threads and one sequencer.
 The sequencer preserves FIFO within each worker and chooses by gateway receive
 timestamp among the queue heads it can already see. It assigns one ingress
 sequence for the partition and routes each private result to its socket owner.

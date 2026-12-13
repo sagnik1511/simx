@@ -238,6 +238,91 @@ retained build uses the existing socket poller and command wake-ups.
 Raw trials, build and integration logs, sample stacks, and the configured
 100-client driver are in `data/benchmarks/order-wake-20261213/`.
 
+## One versus two gateway workers with a slow fill reader
+
+On December 13, 2026, two alternating pairs used the same Apple M2,
+loopback TCP, Apple Clang 21 with C++17 `-O2`, and PostgreSQL 16.9.
+The 100 trading clients were split 34/33/33 across ALPHA, BETA and GAMMA
+with raw tick steps 5/2/10. Each client sent 2,200 market orders and kept
+at most eight unanswered orders on its authenticated connection. Each
+partition also had a passive maker and one public subscriber. The
+single-loop gateway was compared with two socket workers and one
+sequencer per partition, using the existing wake and routing policies. Both modes ran the same PostgreSQL and ingester
+outages while trading.
+
+The ALPHA maker paused its private TCP reads for 100 ms after every
+1,024 measured fills, for 73 pauses. The other makers read continuously.
+The order-to-result clock starts at submission and stops after the
+taker has read its own fill and result. Aggregate throughput uses the
+window from the first driver's start through the last driver's measured
+trading and public-feed work. Maker delivery lag separately measures
+time from the fill timestamp to its application read. Verifying receipt
+of all maker fills is required for a successful trial.
+
+| Metric | One worker median | Two workers median | One worker range | Two workers range |
+| --- | ---: | ---: | ---: | ---: |
+| Aggregate orders/s | 9,806 | <span class="perf-result perf-gain">12,102 <small>↑ 23.4%</small></span> | 9,506–10,106 | 11,657–12,547 |
+| Order-to-result p50 (ms) | 76.62 | <span class="perf-result perf-slight-gain">63.96 <small>↓ 16.5%</small></span> | 65.26–87.99 | 61.66–66.27 |
+| Order-to-result p99 (ms) | 118.71 | <span class="perf-result perf-gain">108.60 <small>↓ 8.5%</small></span> | 117.39–120.04 | 104.36–112.85 |
+| Fill-to-REST p99 (s) | 7.29 | <span class="perf-result perf-slight-loss">7.44 <small>↑ 2.1%</small></span> | 7.27–7.31 | 7.31–7.57 |
+| Catch-up after last result (s) | 0.87 | <span class="perf-result perf-loss">6.29 <small>↑ 621.1%</small></span> | 0.11–1.63 | 5.52–7.05 |
+
+Two workers completed more orders and had lower reply p99 in both pairs.
+The catch-up timer starts at the last order result. Results finished
+sooner with two workers, while the fill-to-REST p99 was similar.
+
+Per-partition metrics use the medians of the two successful trials for
+each mode. The ALPHA latency row shows active clients sharing a gateway
+with the slow maker.
+
+| Partition | Trading clients | One worker orders/s | Two workers orders/s | One worker p50 / p99 (ms) | Two workers p50 / p99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ALPHA | 34 | 3,338 | 4,116 | 76.44 / 118.55 | 64.11 / 108.30 |
+| BETA | 33 | 3,237 | 3,995 | 76.69 / 118.70 | 63.92 / 108.67 |
+| GAMMA | 33 | 3,240 | 3,994 | 76.72 / 118.86 | 63.90 / 108.71 |
+
+| Slow ALPHA maker | One worker median | Two workers median |
+| --- | ---: | ---: |
+| Fill delivery p50 (ms) | 52.33 | 42.22 |
+| Fill delivery p99 (ms) | 151.51 | 143.29 |
+| Trial maximum delivery lag (ms) | 162.99 | 157.18 |
+
+Each successful trial verified all **220,000 measured orders**, both
+sides of the private raw fills, public trades and quotes, REST visibility,
+and exact replay across nine PostgreSQL tables. Excluded attempts with a public feed gap or invalid frame totaled 1 for one worker and 1 for two workers. The programmed pauses
+create a slow application reader. This harness measures delivery lag
+and has no counter for a full gateway reply ring.
+
+Use the same executable build for both modes.
+
+```sh
+make partition-services order-transport-sharded benchmarks/full_partition
+python3 -B benchmarks/history_battle.py bin --max-in-flight 8 --slow-reader
+python3 -B benchmarks/history_battle.py bin --max-in-flight 8 --slow-reader --sharded-gateway
+```
+
+Raw output and the paired runner are in
+`data/benchmarks/gateway-workers-slow-reader-20261213/`.
+
+### Three socket workers
+
+A follow-up pair on December 13, 2026 compared the same bounded raw-fill
+workload with two and three socket workers per partition. It used the same
+100 trading clients, eight-order window, slow ALPHA maker, and injected
+PostgreSQL and ingester outages. Each partition kept one sequencer.
+Both runs verified 220,000 measured orders, private and public fills,
+and exact PostgreSQL replay. One attempt hit a public-feed gap and was retried.
+
+| Metric | Two socket workers | Three socket workers |
+| --- | ---: | ---: |
+| Orders/s | 11,320 | 11,377 |
+| Reply p50 (ms) | 68.67 | 67.11 |
+| Reply p99 (ms) | 116.55 | 119.02 |
+| Slow ALPHA maker fill p99 (ms) | 142.01 | 142.26 |
+
+Select the three-worker gateway with `--gateway-workers 3`. The raw
+comparison is in `data/benchmarks/three-gateway-workers-20261213/`.
+
 ## Compact price grids
 
 The engine allocates one level slot per legal wire price. On a five-unit

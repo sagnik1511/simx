@@ -4,6 +4,7 @@ import argparse
 from array import array
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from csv import reader as csv_reader
 from dataclasses import dataclass
 from datetime import date
 from functools import partial
@@ -170,6 +171,8 @@ def configure(work, bin_dir):
                 "trading_date": DAY.strftime("%Y%m%d"),
                 "runtime_dir": str(runtime),
                 "credentials_file": str(credentials),
+                "tick_sizes": dict(zip(SYMBOLS, (5, 2, 10))),
+                "price_multipliers": dict.fromkeys(SYMBOLS, "0.01"),
                 "partitions": [
                     {"partition_id": i, "order_port": order, "feed_port": feed, "symbols": [symbol]}
                     for i, (order, feed, symbol) in enumerate(zip(order_ports, feed_ports, SYMBOLS))
@@ -178,9 +181,6 @@ def configure(work, bin_dir):
         ),
         encoding="utf-8",
     )
-    # Use the same namespace resolver as the ingester and REST. The benchmark
-    # is also runnable directly as a script, with benchmarks/ as sys.path[0].
-    sys.path.insert(0, str(ROOT))
     from services.history_db import history_schema  # pylint: disable=import-outside-toplevel
 
     env = {
@@ -192,10 +192,11 @@ def configure(work, bin_dir):
     return Setup(work, config, env, order_ports, feed_ports, rest_port)
 
 
-def start_drivers(setup, child, binary):
+def start_drivers(setup, child, binary, args):
     """Warm up one C++ driver and public subscriber for each partition."""
     drivers = []
     for partition, senders in enumerate(SENDERS):
+        slow_reader = ["slow-maker"] if args.slow_reader and partition == 0 else []
         driver = child(
             [
                 binary,
@@ -207,6 +208,8 @@ def start_drivers(setup, child, binary):
                 str(partition),
                 setup.work / f"{partition}.samples",
                 str(OFFSETS[partition]),
+                str(args.max_in_flight),
+                *slow_reader,
             ],
             stdin=subprocess.PIPE,
         )
@@ -243,6 +246,14 @@ def checkpoint_count(env):
     )[0][0]
 
 
+def collect_driver_statistics(work, drivers):
+    """Check the completed drivers and save their per-partition statistics."""
+    for partition, driver in enumerate(drivers):
+        stdout, _ = driver.communicate(timeout=90)
+        assert driver.returncode == 0, driver.returncode
+        (work / f"{partition}.csv").write_bytes(stdout)
+
+
 def run_orders(setup, drivers, ingester, start_ingester):
     """Exercise both outages while observers measure visibility and catch-up."""
     stop = Event()
@@ -265,9 +276,7 @@ def run_orders(setup, drivers, ingester, start_ingester):
             sleep(1.5)
             restarting = time_ns()
             recovered = start_ingester()
-            for driver in drivers:
-                driver.communicate(timeout=90)
-                assert driver.returncode == 0, driver.returncode
+            collect_driver_statistics(setup.work, drivers)
             observed = [reader.result(timeout=150) for reader in readers]
             return recovered, observed, (database_fault, (stopped, restarting)), time_ns()
         finally:
@@ -299,6 +308,7 @@ def summarize(setup, observations, faults, rest_done):
         "public_quotes_verified": len(latencies),
         "measured_rest_fills": len(delays),
         "orders_per_second": len(latencies) * 1e9 / (finish - start),
+        "reply_p50_us": median(latencies) / 1e3,
         "reply_p99_us": percentile(latencies, 99) / 1e3,
         "rest_503": sum(errors for errors, _ in observations),
         "rest_fill_p50_ms": median(delays) / 1e6,
@@ -310,6 +320,38 @@ def summarize(setup, observations, faults, rest_done):
         assert replies, f"No private replies during {name} outage"
         result[f"{name}_offline_seconds"] = (restarted - stopped) / 1e9
         result[f"{name}_offline_replies"] = len(replies)
+    return result
+
+
+def summarize_drivers(work, slow_reader):
+    """Report the per-partition reply percentiles and the slow reader's lag."""
+    reports = []
+    for partition in range(len(SENDERS)):
+        with (work / f"{partition}.csv").open(encoding="ascii") as source:
+            reports.append({metric: fields for metric, *fields in csv_reader(source)})
+    result = {
+        "reply_by_symbol": {
+            symbol: {
+                "p50_us": int(report["order_to_reply"][1]) / 1e3,
+                "p99_us": int(report["order_to_reply"][2]) / 1e3,
+                "orders_per_second": float(report["throughput"][-1]),
+            }
+            for symbol, report in zip(SYMBOLS, reports)
+        }
+    }
+    if slow_reader:
+        count, p50, p99, _p999, max_delay, *_ = reports[0]["slow_maker_fill_delivery"]
+        assert int(count) == EXPECTED[0]
+        assert "slow_maker_fill_delivery" not in reports[1]
+        assert "slow_maker_fill_delivery" not in reports[2]
+        result["slow_maker"] = {
+            "symbol": SYMBOLS[0],
+            "fills": int(count),
+            "pauses": int(reports[0]["slow_maker_pauses"][0]),
+            "p50_ms": int(p50) / 1e6,
+            "p99_ms": int(p99) / 1e6,
+            "max_ms": int(max_delay) / 1e6,
+        }
     return result
 
 
@@ -393,14 +435,18 @@ def verify_replay(setup, recovered, launcher):
     }
 
 
-def run(bin_dir):
+def run(bin_dir, args):
     """Run a battle in a disposable local PostgreSQL cluster."""
     with ExitStack() as cleanup:
-        work = Path(
-            cleanup.enter_context(tempfile.TemporaryDirectory(prefix="simx-battle-", dir="/tmp"))
+        setup = configure(
+            Path(
+                cleanup.enter_context(
+                    tempfile.TemporaryDirectory(prefix="simx-battle-", dir="/tmp")
+                )
+            ),
+            bin_dir,
         )
-        setup = configure(work, bin_dir)
-        start_postgres(work, setup.env, cleanup, setup.config)
+        start_postgres(setup.work, setup.env, cleanup, setup.config)
         child = partial(managed_process, cleanup, cwd=ROOT, env=setup.env)
 
         def start_ingester():
@@ -408,7 +454,16 @@ def run(bin_dir):
 
         ingester = start_ingester()
         child(rest_command(setup.rest_port))
-        launcher = child([sys.executable, "-m", "services.run_partitions", setup.config])
+        launcher = child(
+            [
+                sys.executable,
+                "-m",
+                "services.run_partitions",
+                setup.config,
+                "--gateway-workers",
+                str(args.gateway_workers),
+            ]
+        )
         ready(launcher, b"Matching gateway ready")
         wait_for(lambda: rest_ready(setup.rest_port, len(SENDERS)), "REST partitions did not open")
         status, routes = request(setup.rest_port, "/v1/partitions")
@@ -417,29 +472,50 @@ def run(bin_dir):
             (i, [symbol]) for i, symbol in enumerate(SYMBOLS)
         ]
         assert request(setup.rest_port, "/v1/accounts/me")[0] == 401
-        drivers = start_drivers(setup, child, bin_dir / "benchmarks/full_partition")
+        drivers = start_drivers(setup, child, bin_dir / "benchmarks/full_partition", args)
         recovered, observed, faults, rest_done = run_orders(
             setup, drivers, ingester, start_ingester
         )
         return {
+            "gateway_workers": args.gateway_workers,
+            "max_in_flight": args.max_in_flight,
             **summarize(setup, observed, faults, rest_done),
+            **summarize_drivers(setup.work, args.slow_reader),
             **verify_replay(setup, recovered, launcher),
         }
 
 
 def main():
     """Run one or more trials and print one JSON object per trial."""
+    # Direct script execution starts with benchmarks/ on the module path.
+    sys.path.insert(0, str(ROOT))
+    from services.run_partitions import add_gateway_worker_arguments  # pylint: disable=import-outside-toplevel
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bin_dir", type=Path, nargs="?", default=ROOT / "bin")
     parser.add_argument("--trials", type=int, default=1)
+    parser.add_argument(
+        "--max-in-flight",
+        type=int,
+        default=1,
+        help="Maximum outstanding orders per trading connection",
+    )
+    parser.add_argument(
+        "--slow-reader",
+        action="store_true",
+        help="Pause the ALPHA maker's private reads for 100 ms every 1,024 fills",
+    )
+    add_gateway_worker_arguments(parser)
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run without Python optimization so validation assertions are enabled")
     if args.trials < 1:
         parser.error("--trials must be positive")
+    if not 1 <= args.max_in_flight <= 64:
+        parser.error("--max-in-flight must be between 1 and 64")
     bin_dir = args.bin_dir.resolve()
     for trial in range(1, args.trials + 1):
-        print(json.dumps({"trial": trial, **run(bin_dir)}), flush=True)
+        print(json.dumps({"trial": trial, **run(bin_dir, args)}), flush=True)
 
 
 if __name__ == "__main__":

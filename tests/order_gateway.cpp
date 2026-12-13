@@ -339,9 +339,35 @@ void testClientReceivesResult() {
     reply.filledQuantity = 4;
     reply.workingQuantity = 2;
     reply.responseNs = 0x0102030405060708ULL;
-    require(responses.trySend(reply), "Publish an order response on shared memory");
+    const OrderFill fill{17,
+                         reply.orderId,
+                         0xFEDCBA9876543210ULL,
+                         4,
+                         reply.ingressSequence,
+                         reply.responseNs,
+                         reply.participantId,
+                         reply.instrumentId,
+                         OrderSide::Buy,
+                         reply.sessionId};
+    require(responses.trySend(OrderEvent(fill)),
+            "Publish a fill on shared memory");
+    const auto execution = client.receiveEvent();
+    require(execution.type == PrivateEventType::Fill, "Expected a TCP fill");
+    const auto decoded = execution.asFill();
+    require(decoded.tradeId == fill.tradeId &&
+                decoded.orderId == fill.orderId &&
+                decoded.priceUnits == fill.priceUnits &&
+                decoded.quantity == fill.quantity &&
+                decoded.eventNs == fill.eventNs && decoded.side == fill.side &&
+                decoded.instrumentId == fill.instrumentId &&
+                decoded.participantId == 10,
+            "C++ client decodes unsigned raw price and private fill fields");
+    require(responses.trySend(OrderEvent(reply)),
+            "Publish an order response on shared memory");
 
-    const auto received = client.receive();
+    const auto event = client.receiveEvent();
+    require(event.type == PrivateEventType::Result, "Expected an order result");
+    const auto received = event.asResult();
     require(received.participantId == 10 && received.requestId == reply.requestId &&
                 received.ingressSequence == reply.ingressSequence && received.instrumentId == 3 &&
                 received.action == OrderAction::New && received.status == ResponseStatus::PartiallyFilled &&

@@ -2,6 +2,8 @@
   "trading_date": "20261212",
   "runtime_dir": "../data/partitions",
   "credentials_file": "../data/credentials",
+  "tick_sizes": {"ALPHA": "0.05"},
+  "price_multipliers": {"ALPHA": "0.01", "BETA": "0.01"},
   "partitions": [
     {"partition_id": 0, "order_port": 9000, "feed_port": 9001, "symbols": ["ALPHA", "BETA"]},
     {"partition_id": 1, "order_port": 9010, "feed_port": 9011, "symbols": ["GAMMA", "DELTA"]}

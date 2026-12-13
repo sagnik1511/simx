@@ -18,12 +18,14 @@ namespace {
 
 template <typename Record>
 constexpr std::uint32_t channelMagic =
-    std::is_same_v<Record, OrderCommand> ? 0x53494d58 :
-    std::is_same_v<Record, OrderResult> ? 0x53494d52 : 0x53494d4d;
+    std::is_same_v<Record, OrderCommand> ? 0x53494d58
+    : std::is_same_v<Record, OrderEvent> ? 0x53494d45
+                                         : 0x53494d4d;
 template <typename Record>
 constexpr std::uint32_t channelVersion =
-    std::is_same_v<Record, MarketData> ? 5 :
-    std::is_same_v<Record, OrderCommand> ? 4 : 3;
+    std::is_same_v<Record, MarketData>     ? 5
+    : std::is_same_v<Record, OrderCommand> ? 5
+                                           : 3;
 static_assert((OrderChannel::capacity & (OrderChannel::capacity - 1)) == 0);
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
@@ -79,6 +81,8 @@ template <>
 struct SharedRing<OrderCommand>::State : RingState<OrderCommand> {
   alignas(128) std::array<std::uint32_t, maxPartitionParticipants> participants{};
   std::atomic<std::uint32_t> participantCount{0};
+  alignas(128) std::atomic<bool> wakeEnabled{false};
+  std::atomic<bool> wakeArmed{false};
 };
 
 template <>
@@ -197,6 +201,72 @@ bool SharedRing<Record>::tryReceive(Record &record) noexcept {
   return true;
 }
 
+template <typename Record>
+std::size_t SharedRing<Record>::trySend(const Record *records,
+                                        std::size_t count) noexcept {
+  auto &state = *state_;
+  const auto write = state.writePosition.load(std::memory_order_relaxed);
+  const auto pending =
+      write - state.readPosition.load(std::memory_order_acquire);
+  const auto sent =
+      std::min(count, capacity - static_cast<std::size_t>(pending));
+  if (sent == 0) {
+    return 0;
+  }
+  const auto index = write & (capacity - 1);
+  const auto contiguous =
+      std::min(sent, capacity - static_cast<std::size_t>(index));
+  std::copy_n(records, contiguous, state.records.data() + index);
+  std::copy_n(records + contiguous, sent - contiguous, state.records.data());
+  state.writePosition.store(write + sent, std::memory_order_release);
+  return sent;
+}
+
+template <typename Record>
+std::size_t SharedRing<Record>::tryReceive(Record *records, std::size_t count,
+                                           std::size_t minimum) noexcept {
+  auto &state = *state_;
+  const auto read = state.readPosition.load(std::memory_order_relaxed);
+  const auto pending =
+      state.writePosition.load(std::memory_order_acquire) - read;
+  const auto received = std::min(count, static_cast<std::size_t>(pending));
+  if (received == 0 || received < minimum) {
+    return 0;
+  }
+  const auto index = read & (capacity - 1);
+  const auto contiguous =
+      std::min(received, capacity - static_cast<std::size_t>(index));
+  std::copy_n(state.records.data() + index, contiguous, records);
+  std::copy_n(state.records.data(), received - contiguous,
+              records + contiguous);
+  state.readPosition.store(read + received, std::memory_order_release);
+  return received;
+}
+
+void enableOrderWake(OrderChannel &channel) noexcept {
+  channel.state_->wakeEnabled.store(true, std::memory_order_release);
+}
+
+bool armOrderWake(OrderChannel &channel) noexcept {
+  auto &state = *channel.state_;
+  if (!state.wakeEnabled.load(std::memory_order_acquire)) {
+    return false;
+  }
+  // Pair with the producer's exchange, then check for a command already
+  // published.
+  state.wakeArmed.exchange(true, std::memory_order_acq_rel);
+  if (state.writePosition.load(std::memory_order_acquire) !=
+      state.readPosition.load(std::memory_order_relaxed)) {
+    state.wakeArmed.exchange(false, std::memory_order_acq_rel);
+    return false;
+  }
+  return true;
+}
+
+bool takeOrderWake(OrderChannel &channel) noexcept {
+  return channel.state_->wakeArmed.exchange(false, std::memory_order_acq_rel);
+}
+
 void setOrderParticipants(OrderChannel &channel, const std::vector<std::uint32_t> &participants) {
   auto &state = *channel.state_;
   if (participants.size() > state.participants.size()) {
@@ -286,7 +356,7 @@ bool tryReadQuoteSnapshot(const MarketDataChannel &channel, QuoteSnapshot &snaps
 }
 
 template class SharedRing<OrderCommand>;
-template class SharedRing<OrderResult>;
+template class SharedRing<OrderEvent>;
 template class SharedRing<MarketData>;
 
 } // namespace simx::ipc

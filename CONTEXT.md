@@ -20,7 +20,7 @@ SIMX is a C++17 simulated exchange with a low-latency, price-time priority match
 
 ## Engine contract
 
-- Orders use integer price ticks and numeric instrument IDs. The current fixed book range is 0 through 100,000 ticks inclusive. Opening LTP feeds the simulator's opening reference price. Book indexing uses the fixed engine range.
+- Orders use unsigned wire prices and numeric instrument IDs. The fixed range is 0 through 100,000 wire units. An instrument's positive integer tick step determines which prices are accepted and how many slots each book side allocates. The REST price multiplier converts wire units into display prices. Opening LTP feeds the simulator's opening reference price.
 - Bids match highest price first and asks lowest price first, with FIFO at each level. Executions use the resting order's price. Limit remainders can rest. Market remainders expire immediately.
 - Order IDs must be unique among live orders. Cancel and replace look up the instrument before unlinking. An out-of-range replacement preserves the resting order. An accepted replacement re-enters matching and requeues any resting remainder.
 - The engine borrows `Order*` while an order rests. Callers own a reusable `std::vector<Trade>` passed to execute and modify. Each command clears the results and retains capacity. The buffer contains one value per fill. The order response reports unfilled quantity.

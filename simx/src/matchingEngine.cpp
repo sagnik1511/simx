@@ -1,6 +1,7 @@
 
 #include "../include/matchingEngine.hpp"
 
+#include <iterator>
 #include <new>
 #include <stdexcept>
 
@@ -24,9 +25,28 @@ uint64_t matchingTimestamp() {
 OrderBook &MatchingEngine::ensureBook(Instrument symbol) {
   auto &book = orderBooks[symbol];
   if (!book) {
-    book = std::make_unique<OrderBook>(&bookNodes);
+    book = std::make_unique<OrderBook>(&bookNodes, tickSizes[symbol]);
   }
   return *book;
+}
+
+void MatchingEngine::setTickSize(Instrument symbol, uint64_t tickSize) {
+  auto &configured = tickSizes.at(symbol);
+  if (tickSize == 0 || tickSize > MAX_PRICE) {
+    throw std::invalid_argument("Tick size outside the engine price range");
+  }
+  if (orderBooks[symbol]) {
+    throw std::logic_error("Set the tick size before allocating the instrument book");
+  }
+  if (lastTradedPrices[symbol] % tickSize != 0) {
+    throw std::invalid_argument("Opening LTP is off-grid for " + INSTRUMENT_REGISTRY[symbol]);
+  }
+  configured = tickSize;
+}
+
+size_t MatchingEngine::allocatedPriceLevels(Instrument symbol) const {
+  const auto &book = orderBooks.at(symbol);
+  return book ? book->buySide.size() : 0;
 }
 
 void MatchingEngine::warmUp(const std::vector<Instrument> &activeInstruments,
@@ -54,16 +74,27 @@ void MatchingEngine::updateBooks(const Instrument &symbol, Order *order) {
     return;
   }
 
+  const auto tickSize = tickSizes.at(symbol);
+  const auto index = priceIndex(order->price, tickSize);
+  if (!validPrice(order->price) || index * tickSize != order->price) {
+    throw std::invalid_argument("Cannot rest a limit order outside the price grid");
+  }
+  restOrder(symbol, order, index);
+}
+
+void MatchingEngine::restOrder(Instrument symbol, Order *order, uint64_t index) {
+  if (order->orderType == OrderType::MARKET) {
+    return;
+  }
   auto &book = ensureBook(symbol);
-  const uint64_t priceIndex = order->price - startPrice + MAX_PRICE_RANGE;
   const bool isBuy = order->side == Side::BUY;
-  auto &level = isBuy ? book.buySide[priceIndex] : book.sellSide[priceIndex];
+  auto &level = isBuy ? book.buySide[index] : book.sellSide[index];
   auto &prices = isBuy ? book.buyPrices : book.sellPrices;
   if (!level) {
     auto allocator = std::pmr::polymorphic_allocator<PriceLevel>(&bookNodes);
     auto *storage = allocator.allocate(1);
     PriceLevelPtr newLevel(::new (static_cast<void *>(storage)) PriceLevel(&bookNodes));
-    prices.insert(order->price);
+    prices.insert(index);
     level = std::move(newLevel);
   }
 
@@ -76,7 +107,7 @@ void MatchingEngine::updateBooks(const Instrument &symbol, Order *order) {
       level->orders.erase(position);
     }
     if (level->orders.empty()) {
-      prices.erase(order->price);
+      prices.erase(index);
       level.reset();
     }
     throw;
@@ -121,7 +152,7 @@ void MatchingEngine::printOrderBook(const Instrument &symbol) {
   for (auto price = orderBook->buyPrices.rbegin();
        price != orderBook->buyPrices.rend(); ++price) {
     PriceLevel *priceLevel =
-        orderBook->buySide[*price - startPrice + MAX_PRICE_RANGE].get();
+        orderBook->buySide[*price].get();
 
     if (priceLevel == nullptr)
       continue;
@@ -132,7 +163,7 @@ void MatchingEngine::printOrderBook(const Instrument &symbol) {
       totalQuantity += order->remQuantity;
     }
 
-    std::cout << Color::Green << "Price=" << *price
+    std::cout << Color::Green << "Price=" << *price * orderBook->tickSize
               << ", Quantity=" << totalQuantity << std::endl;
   }
 
@@ -147,7 +178,7 @@ void MatchingEngine::printOrderBook(const Instrument &symbol) {
   for (auto price = orderBook->sellPrices.begin();
        price != orderBook->sellPrices.end(); ++price) {
     PriceLevel *priceLevel =
-        orderBook->sellSide[*price - startPrice + MAX_PRICE_RANGE].get();
+        orderBook->sellSide[*price].get();
 
     if (priceLevel == nullptr)
       continue;
@@ -158,7 +189,7 @@ void MatchingEngine::printOrderBook(const Instrument &symbol) {
       totalQuantity += order->remQuantity;
     }
 
-    std::cout << Color::Red << "Price=" << *price
+    std::cout << Color::Red << "Price=" << *price * orderBook->tickSize
               << ", Quantity=" << totalQuantity << std::endl;
   }
 
@@ -179,8 +210,13 @@ OrderResponse MatchingEngine::execute(const Instrument &symbol, Order *order,
     return {order->orderId, OrderStatus::REJECTED, 0, 0, matchingTimestamp()};
   }
 
-  if (order->orderType == OrderType::LIMIT && !validPrice(order->price)) {
-    return {order->orderId, OrderStatus::REJECTED, 0, 0, matchingTimestamp()};
+  uint64_t index = 0;
+  if (order->orderType == OrderType::LIMIT) {
+    const auto tickSize = tickSizes[symbol];
+    index = priceIndex(order->price, tickSize);
+    if (!validPrice(order->price) || index * tickSize != order->price) {
+      return {order->orderId, OrderStatus::REJECTED, 0, 0, matchingTimestamp()};
+    }
   }
 
   // Iterate through the opposite side of the order book and match orders
@@ -189,7 +225,7 @@ OrderResponse MatchingEngine::execute(const Instrument &symbol, Order *order,
 
     // If the order book for the symbol doesn't exist, we can't match
     if (orderBooks[symbol] == nullptr) {
-      updateBooks(symbol, order);
+      restOrder(symbol, order, index);
       break;
     }
 
@@ -199,14 +235,15 @@ OrderResponse MatchingEngine::execute(const Instrument &symbol, Order *order,
     // book
     if (order->side == Side::BUY) {
       if (book->sellPrices.empty()) {
-        updateBooks(symbol, order);
+        restOrder(symbol, order, index);
         break;
       }
 
       // Price Match : Order Buy Price >= Best Ask Price
-      uint64_t bestAskPrice = *book->sellPrices.begin();
-      uint64_t priceIndex = bestAskPrice - startPrice + MAX_PRICE_RANGE;
-      PriceLevel *pricelevel = book->sellSide[priceIndex].get();
+      const auto bestAsk = book->sellPrices.begin();
+      const auto slot = *bestAsk;
+      const auto bestAskPrice = slot * book->tickSize;
+      PriceLevel *pricelevel = book->sellSide[slot].get();
       if (order->orderType == OrderType::MARKET ||
           order->price >= bestAskPrice) {
         auto &orders = pricelevel->orders;
@@ -233,13 +270,12 @@ OrderResponse MatchingEngine::execute(const Instrument &symbol, Order *order,
           }
         }
         if (orders.empty()) {
-          book->sellSide[priceIndex].reset();
-          book->sellPrices.erase(bestAskPrice);
+          book->sellSide[slot].reset();
+          book->sellPrices.erase(bestAsk);
         }
       } else {
         // If the order cannot be matched, we need to add it to the order book
-        updateBooks(symbol, order);
-
+        restOrder(symbol, order, index);
         break;
       }
     } else if (order->side == Side::SELL) {
@@ -247,16 +283,16 @@ OrderResponse MatchingEngine::execute(const Instrument &symbol, Order *order,
       // If the order is a sell order, we need to check the buy side of the
       // order book
       if (book->buyPrices.empty()) {
-        updateBooks(symbol, order);
-
+        restOrder(symbol, order, index);
         break;
       }
 
       // Price Match : Order Sell Price <= Best Bid Price
 
-      uint64_t bestBidPrice = *book->buyPrices.rbegin();
-      uint64_t priceIndex = bestBidPrice - startPrice + MAX_PRICE_RANGE;
-      PriceLevel *pricelevel = book->buySide[priceIndex].get();
+      const auto bestBid = std::prev(book->buyPrices.end());
+      const auto slot = *bestBid;
+      const auto bestBidPrice = slot * book->tickSize;
+      PriceLevel *pricelevel = book->buySide[slot].get();
       if (order->orderType == OrderType::MARKET ||
           order->price <= bestBidPrice) {
 
@@ -285,13 +321,12 @@ OrderResponse MatchingEngine::execute(const Instrument &symbol, Order *order,
           }
         }
         if (orders.empty()) {
-          book->buySide[priceIndex].reset();
-          book->buyPrices.erase(bestBidPrice);
+          book->buySide[slot].reset();
+          book->buyPrices.erase(bestBid);
         }
       } else {
         // If the order cannot be matched, we need to add it to the order book
-        updateBooks(symbol, order);
-
+        restOrder(symbol, order, index);
         break;
       }
     } else {
@@ -339,18 +374,16 @@ Order *MatchingEngine::removeOrder(const Instrument &symbol, uint64_t orderId) {
   // Get the actual order.
   Order *order = *position;
 
-  // Calculate price index.
-  uint64_t priceIndex = order->price - startPrice + MAX_PRICE_RANGE;
-
   OrderBook *book = orderBooks[symbol].get();
+  const auto index = priceIndex(order->price, book->tickSize);
 
   // Find the price level directly from the price array.
   PriceLevel *priceLevel;
 
   if (order->side == Side::BUY) {
-    priceLevel = book->buySide[priceIndex].get();
+    priceLevel = book->buySide[index].get();
   } else {
-    priceLevel = book->sellSide[priceIndex].get();
+    priceLevel = book->sellSide[index].get();
   }
 
   // Direct O(1) removal.
@@ -364,13 +397,13 @@ Order *MatchingEngine::removeOrder(const Instrument &symbol, uint64_t orderId) {
 
     if (order->side == Side::BUY) {
 
-      book->buySide[priceIndex].reset();
-      book->buyPrices.erase(order->price);
+      book->buySide[index].reset();
+      book->buyPrices.erase(index);
 
     } else {
 
-      book->sellSide[priceIndex].reset();
-      book->sellPrices.erase(order->price);
+      book->sellSide[index].reset();
+      book->sellPrices.erase(index);
     }
   }
 
@@ -394,7 +427,8 @@ MatchingEngine::cancel(const Instrument &symbol, uint64_t orderId) {
 OrderResponse MatchingEngine::modify(const Instrument &symbol, uint64_t orderId,
                                      uint64_t newPrice, uint64_t newQuantity,
                                      std::vector<Trade> &executedTrades) {
-  if (!validPrice(newPrice)) {
+  if (symbol >= INSTRUMENT_REGISTRY_SIZE || !validPrice(newPrice) ||
+      (tickSizes[symbol] != 1 && newPrice % tickSizes[symbol] != 0)) {
     executedTrades.clear();
     return {orderId, OrderStatus::REJECTED, 0, 0, matchingTimestamp()};
   }
@@ -416,10 +450,10 @@ BestPrices MatchingEngine::bestPrices(Instrument symbol) const {
   BestPrices prices{};
   const auto &book = orderBooks.at(symbol);
   if (book && !book->buyPrices.empty()) {
-    prices.bid = *book->buyPrices.rbegin();
+    prices.bid = *book->buyPrices.rbegin() * book->tickSize;
   }
   if (book && !book->sellPrices.empty()) {
-    prices.ask = *book->sellPrices.begin();
+    prices.ask = *book->sellPrices.begin() * book->tickSize;
   }
   return prices;
 }

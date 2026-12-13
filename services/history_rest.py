@@ -9,6 +9,12 @@ from typing_extensions import TypedDict
 
 from .history_db import BACKOFFICE, MARKETDATA, REFDATA, connect
 
+CONTRACT_ROWS = """
+SELECT trading_date, partition_id, instrument_id, symbol, opening_ltp,
+       tick_size_units AS tick_size, price_multiplier
+FROM contracts WHERE trading_date=%s
+"""
+
 
 class PublicHistoryRow(TypedDict):
     """Shared keys and timestamps for public journal records."""
@@ -65,14 +71,14 @@ def attach_history(app, authorized_participant, read_history):
     def historical_contracts(trading_date: date):
         return read_history(
             REFDATA,
-            "SELECT * FROM contracts WHERE trading_date=%s ORDER BY partition_id, instrument_id",
+            CONTRACT_ROWS + " ORDER BY partition_id, instrument_id",
             (trading_date,),
         )
 
     def contract_filter(symbol, trading_date):
         rows = read_history(
             REFDATA,
-            "SELECT * FROM contracts WHERE trading_date=%s AND symbol=%s",
+            CONTRACT_ROWS + " AND symbol=%s",
             (trading_date, symbol.upper()),
         )
         if not rows:

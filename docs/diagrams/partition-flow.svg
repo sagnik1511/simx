@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 505" role="img" aria-labelledby="title desc">
   <title id="title">Single-partition order and market-data paths</title>
-  <desc id="desc">A client sends authenticated TCP commands through the order gateway and orders ring to the matching worker. Private results return through their own ring and the same TCP session. Public events travel through a third ring, a separate distributor and a separate TCP connection.</desc>
+  <desc id="desc">A client sends authenticated TCP commands through the order gateway and orders ring to the matching worker. Private results and fills return through their own ring to the routed TCP session. Public events travel through a third ring, a separate distributor and a separate TCP connection.</desc>
   <defs>
     <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
       <path d="M24 0H0V24" fill="none" stroke="var(--grid)" stroke-opacity=".36"/>
@@ -105,7 +105,7 @@
   <path class="wire command" d="M243 275h24"/>
   <text class="detail" x="282" y="280">Order command</text>
   <path class="wire private" d="M243 304h24"/>
-  <text class="detail" x="282" y="309">Private result · same session</text>
+  <text class="detail" x="282" y="309">Private fills and results</text>
   <path class="wire public" d="M243 333h24"/>
   <text class="detail" x="282" y="338">Public trades and quotes</text>
 </svg>

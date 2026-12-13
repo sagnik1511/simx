@@ -9,6 +9,7 @@
 namespace simx::ipc {
 
 using OrderFrame = std::array<std::uint8_t, 48>;
+constexpr std::size_t orderFillFrameSize = 52;
 using OrderResultFrame = std::array<std::uint8_t, 54>;
 using OrderToken = std::array<std::uint8_t, 32>;
 
@@ -49,7 +50,10 @@ struct ParticipantCredential {
 
 // Each login response consists of one type byte and has no payload.
 enum class LoginResponseType : std::uint8_t { Ack = 1, Reject = 2 };
-constexpr std::uint8_t orderResultType = 3;
+constexpr auto orderResultType =
+    static_cast<std::uint8_t>(PrivateEventType::Result);
+constexpr auto orderFillType =
+    static_cast<std::uint8_t>(PrivateEventType::Fill);
 
 // One blocking IPv4 loopback connection, owned and used by one caller.
 class OrderClient {
@@ -66,7 +70,7 @@ public:
   void submit(const ClientNewMarketOrder &order);
   void cancel(const ClientCancelOrder &order);
   void replace(const ClientReplaceOrder &order);
-  OrderResult receive();
+  OrderEvent receiveEvent();
 
 private:
   OrderClient(int socket, std::uint32_t participantId) noexcept;
@@ -74,6 +78,9 @@ private:
 
   int socket_;
   std::uint32_t participantId_;
+  std::array<std::uint8_t, 4096> replies_{};
+  std::size_t replyBegin_ = 0;
+  std::size_t replyEnd_ = 0;
 };
 
 struct GatewayOptions {

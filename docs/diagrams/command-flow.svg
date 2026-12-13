@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 420" role="img" aria-labelledby="title desc">
   <title id="title">One New order through SIMX</title>
-  <desc id="desc">A logged-in client submits a New order. The gateway stamps identity and ingress sequence. The worker validates, assigns an order ID and matches. The originating session gets one private result. If generated, trades and top-of-book changes enter the public feed.</desc>
+  <desc id="desc">A logged-in client submits a New order. The gateway stamps identity and ingress sequence. The worker validates, assigns an order ID and matches. The originating session gets one private result. Trades generate private fills for both sides and enter the public feed along with top-of-book changes.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
       <path d="m0 0 8 4-8 4z" fill="var(--blue)"/>
@@ -64,9 +64,9 @@
   <path d="M681 128v123M421 296v26" stroke="var(--green)" stroke-width="2.6" fill="none"/>
   <rect x="22" y="202" width="330" height="94" rx="12" fill="var(--pink-surface)" stroke="var(--pink-line)"/>
   <rect x="383" y="202" width="355" height="94" rx="12" fill="var(--green-surface)" stroke="var(--green-line)"/>
-  <text class="caption" x="40" y="227" fill="var(--pink)">PRIVATE RESULTS RING</text>
+  <text class="caption" x="40" y="227" fill="var(--pink)">PRIVATE EVENTS RING</text>
   <text class="title" x="40" y="255">One result per command</text>
-  <text class="detail" x="40" y="280">Order ID, status and quantities</text>
+  <text class="detail" x="40" y="280">Raw-price fills routed per side</text>
   <text class="caption" x="401" y="227" fill="var(--green)">PUBLIC MARKET-DATA RING</text>
   <text class="title" x="401" y="255">Events, when generated</text>
   <text class="detail" x="401" y="280">One trade per fill, quote if changed</text>

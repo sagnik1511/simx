@@ -218,6 +218,23 @@ void merge(Runs &all, const Runs &samples) {
   all.insert(all.end(), samples.begin(), samples.end());
 }
 
+OrderResult receiveResult(OrderClient &client) {
+  const auto event = client.receiveEvent();
+  require(event.type == PrivateEventType::Result, "Expected an order result");
+  return event.asResult();
+}
+
+OrderFill receiveFill(OrderClient &client, std::uint16_t instrument,
+                      OrderSide side) {
+  const auto event = client.receiveEvent();
+  require(event.type == PrivateEventType::Fill, "Expected a private fill");
+  const auto fill = event.asFill();
+  require(fill.priceUnits == 100 && fill.instrumentId == instrument &&
+              fill.side == side,
+          "Private fill price, instrument or side differs");
+  return fill;
+}
+
 void printStats(const char *name, Runs &runs) {
   std::sort(runs.begin(), runs.end());
   const auto last = runs.size() - 1;
@@ -251,7 +268,9 @@ int main(int argc, char **argv) try {
   }
   auto maker = OrderClient::login(orderPort, credentials(participantOffset + 1));
   maker.submit(ClientNewLimitOrder{1, instrument, OrderSide::Sell, 100, initialQuantity});
-  require(maker.receive().status == ResponseStatus::Accepted, "Resting liquidity was rejected");
+  const auto makerOrder = receiveResult(maker);
+  require(makerOrder.status == ResponseStatus::Accepted,
+          "Resting liquidity was rejected");
   for (auto &feed : feeds) {
     require(feed->live(2).askQuantity == initialQuantity, "Initial quote differs");
   }
@@ -261,7 +280,13 @@ int main(int argc, char **argv) try {
   for (std::size_t i = 0; i < senders; ++i) {
     auto &client = clients.emplace_back(OrderClient::login(orderPort, credentials(participantOffset + i + 2)));
     client.submit(ClientNewMarketOrder{0, instrument, OrderSide::Buy, 1});
-    require(client.receive().filledQuantity == 1, "Warmup market order was not filled");
+    const auto warmupFill = receiveFill(client, instrument, OrderSide::Buy);
+    require(receiveResult(client).filledQuantity == 1,
+            "Warmup market order was not filled");
+    const auto makerFill = receiveFill(maker, instrument, OrderSide::Sell);
+    require(warmupFill.tradeId == makerFill.tradeId &&
+                makerFill.orderId == makerOrder.orderId,
+            "Maker and taker warmup fills differ");
     for (auto &feed : feeds) {
       require(feed->live(1).quantity == 1, "Warmup trade differs");
       require(feed->live(2).askQuantity == initialQuantity - i - 1, "Warmup quote differs");
@@ -287,6 +312,14 @@ int main(int argc, char **argv) try {
       return measurePublic(*feed, sent, initialQuantity - senders);
     }));
   }
+  auto makerReader = std::async(std::launch::async, [&] {
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto fill = receiveFill(maker, instrument, OrderSide::Sell);
+      require(fill.tradeId == senders + i + 1 &&
+                  fill.orderId == makerOrder.orderId,
+              "Maker missed a private fill");
+    }
+  });
   for (std::size_t client = 0; client < senders; ++client) {
     writers.push_back(std::async(std::launch::async, [&, client] {
       auto &session = clients[client];
@@ -297,12 +330,18 @@ int main(int argc, char **argv) try {
         const auto start = steadyNs();
         sent[index].store(start, std::memory_order_release);
         session.submit(order);
-        const auto reply = session.receive();
+        const auto fill = receiveFill(session, instrument, OrderSide::Buy);
+        const auto reply = receiveResult(session);
         const auto observed = steadyNs();
         const auto observedEpoch = nowNano();
-        require(reply.requestId == quantity && reply.filledQuantity == quantity &&
-                reply.workingQuantity == 0 && reply.status == ResponseStatus::Filled &&
-                reply.responseNs <= observedEpoch, "Private order result or timestamp differs");
+        require(
+            reply.requestId == quantity && reply.filledQuantity == quantity &&
+                reply.workingQuantity == 0 &&
+                reply.status == ResponseStatus::Filled &&
+                reply.responseNs <= observedEpoch &&
+                fill.orderId == reply.orderId && fill.quantity == quantity &&
+                fill.ingressSequence == reply.ingressSequence,
+            "Private order result or fill differs");
         orderToReply[index] = observed - start;
         engineToReply[index] = observedEpoch - reply.responseNs;
         if (includeReplyEpochs) {
@@ -318,6 +357,7 @@ int main(int argc, char **argv) try {
     reader.wait();
   }
   const auto workloadEnd = steadyNs();
+  makerReader.get();
   const auto elapsedNs = workloadEnd - workloadStart;
   auto publicTimings = readers.front().get();
   for (std::size_t i = 1; i < readers.size(); ++i) {

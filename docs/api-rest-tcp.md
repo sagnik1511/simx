@@ -68,32 +68,38 @@ automatically.
 | 10 | 6 | Zero |
 | 16 | 8 | Client request ID |
 | 24 | 8 | Exchange order ID. Zero for New. |
-| 32 | 8 | Limit price in ticks for limit New and Replace. Otherwise zero. |
+| 32 | 8 | Limit price in unsigned wire units for limit New and Replace. Otherwise zero. |
 | 40 | 8 | Quantity for New and Replace. Zero for Cancel. |
 
 ### Order operations
 
 An example client has logged in as participant 7 and resolved ALPHA to
-instrument 0. All four commands use version `1`. This table shows the
-values that go into the binary frames. The market buy is a separate New command.
+instrument 0. Its wire tick step is 5 units. All four commands use
+version `1`. The table shows the values that go into the binary frames.
+The market buy is a separate New command.
 
-| Operation | Action | Side | Kind | Request ID | Exchange order ID | Price ticks | Quantity |
+| Operation | Action | Side | Kind | Request ID | Exchange order ID | Price units | Quantity |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | New limit buy | 1 | 1 | 1 | 1 | 0 | 100 | 10 |
-| Replace that buy, assuming it received exchange order ID 1 | 3 | 0 | 0 | 2 | 1 | 101 | 8 |
+| Replace that buy, assuming it received exchange order ID 1 | 3 | 0 | 0 | 2 | 1 | 105 | 8 |
 | Cancel the resting buy | 2 | 0 | 0 | 3 | 1 | 0 | 0 |
 | New market buy | 1 | 1 | 2 | 4 | 0 | 0 | 2 |
 
-Use the exchange order ID returned by matching in Replace or Cancel. Each
+Use the exchange order ID returned by matching in Replace or Cancel.
+Convert display prices using `price_multiplier` and make sure they are on
+the contract's integer `tick_size` grid. Matching rejects an off-grid
+New or Replace with `EngineRejected (3)`.
+ Each
 operation must use the authenticated participant and the target instrument.
 By default, an incomplete authentication or order frame expires after five
 seconds and an idle session closes after 60 seconds.
 
 ### Order result
 
-Read the entire 54-byte private result and correlate its request ID, action,
-and instrument to your pending command. TCP reads can return partial
-frames or several frames together.
+Read the first byte to choose the frame length. An order result
+(`0x03`) is 54 bytes and a private fill (`0x04`) is 52 bytes, including
+the type byte. TCP reads can return partial frames or several frames
+together. Correlate results by request ID, action, and instrument.
 
 | Offset | Bytes | 54-byte private result field |
 | ---: | ---: | --- |
@@ -116,10 +122,33 @@ submitted quantity. A successful Cancel returns `Cancelled (4)` and
 zero working quantity. A request targeting a missing live order returns
 `Rejected (5)` with reason `UnknownOrder (2)`.
 
+### Private fill
+
+All multibyte fields are unsigned and big-endian.
+
+| Offset | Bytes | 52-byte private fill field |
+| ---: | ---: | --- |
+| 0 | 1 | Fill type `0x04` |
+| 1 | 1 | Recipient side, Buy `1` or Sell `2` |
+| 2 | 2 | Instrument ID |
+| 4 | 8 | Partition-local trade ID |
+| 12 | 8 | Recipient's exchange order ID |
+| 20 | 8 | Raw execution price units |
+| 28 | 8 | Executed quantity |
+| 36 | 8 | Ingress sequence of the command that executed the trade |
+| 44 | 8 | Execution timestamp in Unix epoch nanoseconds |
+
+Apply the instrument's `price_multiplier` to raw execution price units
+for display. Keep reading the stream while orders are resting, even when
+there is no pending command. See the
+[private stream semantics](api-reference.md#private-result-semantics) for
+delivery order and reconnection.
+
 C++ callers can use [`OrderClient`](order-gateway.md#c-client-session).
 Call `login(port, credential)` first. Then use `submit(ClientNewLimitOrder)`,
 `submit(ClientNewMarketOrder)`, `cancel(ClientCancelOrder)`, or
-`replace(ClientReplaceOrder)` followed by `receive()`. Use one caller per
+`replace(ClientReplaceOrder)`. Read with `receiveEvent()` and inspect
+`event.type` before calling `asResult()` or `asFill()`. Use one caller per
 connection. See the [gateway limits](order-gateway.md#session-authentication-and-limits)
 for timeouts and login behavior.
 
@@ -151,6 +180,8 @@ participant, token = Path(credentials_file).read_text(encoding="ascii").splitlin
 participant = int(participant)
 instrument = contract["instrument_id"]
 port = contract["partition"]["order_port"]
+step = contract["tick_size"]
+price = (100 // step) * step
 order_frame = struct.Struct("!BBBBIH6xQQQQ")
 result_frame = struct.Struct("!BBBBH6Q")
 
@@ -161,9 +192,23 @@ def round_trip(client, replies, action, request_id, expected_status, *,
         1, action, side, kind, participant, instrument,
         request_id, order_id, price, quantity,
     ))
-    frame = replies.read(result_frame.size)
-    if len(frame) != result_frame.size:
-        raise RuntimeError("Incomplete reply. Order outcome is unknown.")
+    while True:
+        kind_byte = replies.read(1)
+        if kind_byte == b"\x04":
+            body = replies.read(51)
+            if len(body) != 51:
+                raise RuntimeError("Incomplete private fill.")
+            _side, _symbol_id, trade_id, fill_order_id, raw_price, qty, _, _ = (
+                struct.unpack("!BH6Q", body)
+            )
+            print(f"fill {trade_id} order {fill_order_id} price {raw_price} qty {qty}")
+            continue
+        if kind_byte != b"\x03":
+            raise RuntimeError("Unexpected private event. Order outcome is unknown.")
+        frame = kind_byte + replies.read(result_frame.size - 1)
+        if len(frame) != result_frame.size:
+            raise RuntimeError("Incomplete reply. Order outcome is unknown.")
+        break
     msg_type, reply_action, status, reason, reply_inst, reply_id, exchange_id, *_ = (
         result_frame.unpack(frame)
     )
@@ -180,8 +225,8 @@ with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
         if replies.read(1) != b"\x01":
             raise RuntimeError("Gateway login failed")
         exchange_id = round_trip(client, replies, 1, 1, 1, side=1, kind=1,
-                                 price=100, quantity=10)
-        round_trip(client, replies, 3, 2, 1, order_id=exchange_id, price=101, quantity=8)
+                                 price=price, quantity=10)
+        round_trip(client, replies, 3, 2, 1, order_id=exchange_id, price=price + step, quantity=8)
         round_trip(client, replies, 2, 3, 4, order_id=exchange_id)
         print(f"Created, replaced, and cancelled order {exchange_id}")
 ```

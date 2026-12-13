@@ -101,7 +101,17 @@ ClientRun trade(OrderClient &client, std::size_t index, const Workload &load,
       client.submit(ClientNewMarketOrder{request, symbol, OrderSide::Buy, 1});
       break;
     }
-    const auto reply = client.receive();
+    OrderFill fill;
+    if (phase == 3) {
+      const auto event = client.receiveEvent();
+      require(event.type == PrivateEventType::Fill,
+              "Expected private execution");
+      fill = event.asFill();
+    }
+    const auto event = client.receiveEvent();
+    require(event.type == PrivateEventType::Result,
+            "Expected private order result");
+    const auto reply = event.asResult();
     run.finished = Clock::now();
     require(reply.requestId == request && reply.instrumentId == symbol &&
                 reply.action == action && reply.status == expected &&
@@ -119,7 +129,10 @@ ClientRun trade(OrderClient &client, std::size_t index, const Workload &load,
       require(reply.orderId == restingOrder && reply.workingQuantity == 0,
               "Cancel left quantity on the book");
     } else {
-      require(reply.filledQuantity == 1 && reply.workingQuantity == 0,
+      require(reply.filledQuantity == 1 && reply.workingQuantity == 0 &&
+                  fill.orderId == reply.orderId &&
+                  fill.priceUnits == askPrice && fill.instrumentId == symbol &&
+                  fill.quantity == 1,
               "Market order did not fill");
     }
     previousSequence = reply.ingressSequence;
@@ -152,7 +165,9 @@ int main(int argc, char **argv) try {
     maker.submit(ClientNewLimitOrder{static_cast<std::uint64_t>(symbol) + 1,
                                      symbol, OrderSide::Sell, askPrice,
                                      load.clients * load.cycles + 1});
-    require(maker.receive().status == ResponseStatus::Accepted,
+    const auto result = maker.receiveEvent();
+    require(result.type == PrivateEventType::Result &&
+                result.asResult().status == ResponseStatus::Accepted,
             "Maker liquidity was rejected");
   }
 
@@ -171,6 +186,16 @@ int main(int argc, char **argv) try {
       return trade(clients[i], i, load, time.get());
     }));
   }
+  auto makerReader = std::async(std::launch::async, [&] {
+    for (std::size_t i = 0; i < load.clients * load.cycles; ++i) {
+      const auto event = maker.receiveEvent();
+      require(event.type == PrivateEventType::Fill, "Expected maker execution");
+      const auto fill = event.asFill();
+      require(fill.tradeId == i + 1 && fill.priceUnits == askPrice &&
+                  fill.side == OrderSide::Sell && fill.quantity == 1,
+              "Unexpected maker execution");
+    }
+  });
   std::cout << "ready" << std::endl;
   require(std::cin.get() != EOF, "Benchmark runner closed before start");
   const auto start = Clock::now() + std::chrono::milliseconds(50);
@@ -194,6 +219,7 @@ int main(int argc, char **argv) try {
             "Partition order sequence has a gap");
   }
 
+  makerReader.get();
   std::cout << "orders,orders_per_second,reply_p99_ns,scheduled_p99_ns,send_"
                "lag_p99_ns\n"
             << combined.size() << ',' << std::fixed << std::setprecision(2)

@@ -5,6 +5,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from datetime import date
+from decimal import Decimal
 import logging
 import os
 from pathlib import Path
@@ -32,7 +33,7 @@ QUIET_NS = int(IDLE_POLL_SECONDS * 1_000_000_000)
 BASE = "trading_date partition_id"
 KEY = f"{BASE} journal_seq"
 COLUMNS = {
-    "contracts": f"{BASE} instrument_id symbol opening_ltp",
+    "contracts": f"{BASE} instrument_id symbol opening_ltp tick_size_units price_multiplier",
     "participants": f"{BASE} participant_id",
     "order_events": f"{KEY} ingress_sequence response_ns instrument_id participant_id session_id "
     "request_id requested_order_id order_id action side kind price_ticks quantity "
@@ -120,27 +121,43 @@ def publish_config(connection, config: Config):
     day = date.fromisoformat(config.trading_date)
     partitions = {(p.partition_id, p.order_port, p.feed_port) for p in config.partitions}
     contracts = {
-        (p.partition_id, c.instrument_id, c.symbol) for p in config.partitions for c in p.contracts
+        (
+            partition.partition_id,
+            contract.instrument_id,
+            contract.symbol,
+            contract.tick_size_units,
+            contract.price_multiplier,
+        )
+        for partition in config.partitions
+        for contract in partition.contracts
     }
     with connection.transaction(), connection.cursor() as cursor:
         cursor.executemany(
             "INSERT INTO partitions VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
             [(day, *row) for row in partitions],
         )
-        insert(connection, "contracts", [(day, *row, None) for row in contracts])
+        insert(
+            connection,
+            "contracts",
+            [
+                (day, partition, instrument, symbol, None, tick_size, multiplier)
+                for partition, instrument, symbol, tick_size, multiplier in contracts
+            ],
+        )
         stored_partitions = connection.execute(
             "SELECT partition_id, order_port, feed_port FROM partitions WHERE trading_date=%s",
             (day,),
         ).fetchall()
         stored_contracts = connection.execute(
-            "SELECT partition_id, instrument_id, symbol FROM contracts WHERE trading_date=%s",
+            "SELECT partition_id, instrument_id, symbol, tick_size_units, price_multiplier "
+            "FROM contracts WHERE trading_date=%s",
             (day,),
         ).fetchall()
         if partitions != {tuple(row.values()) for row in stored_partitions} or contracts != {
             tuple(row.values()) for row in stored_contracts
         }:
             raise ValueError(
-                "The stored partition routing for this trading date differs from the configuration"
+                "Stored routing or price grids for this trading date differ from the configuration"
             )
 
 
@@ -246,9 +263,14 @@ class Ingester:  # pylint: disable=too-few-public-methods,too-many-instance-attr
             self._write_downstream(rows, session)
             with self.reference.cursor() as cursor:
                 cursor.executemany(
-                    """INSERT INTO contracts VALUES (%s, %s, %s, %s, %s)
+                    """INSERT INTO contracts
+                           (trading_date, partition_id, instrument_id, symbol,
+                            opening_ltp, tick_size_units, price_multiplier)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s)
                        ON CONFLICT (trading_date, partition_id, instrument_id)
-                       DO UPDATE SET opening_ltp = EXCLUDED.opening_ltp""",
+                       DO UPDATE SET opening_ltp = EXCLUDED.opening_ltp,
+                                     tick_size_units = EXCLUDED.tick_size_units,
+                                     price_multiplier = EXCLUDED.price_multiplier""",
                     rows["contracts"],
                 )
             if offset == 0 or opened is not None or closed is not None:
@@ -295,12 +317,18 @@ class Ingester:  # pylint: disable=too-few-public-methods,too-many-instance-attr
                 opened = fields[0]
             elif kind == 2:
                 instrument, opening_ltp = fields[:2]
+                # Unused fields in older journals were zero.
+                multiplier = (
+                    format(Decimal(fields[2]).scaleb(-fields[3]), "f") if fields[2] else "1"
+                )
                 rows["contracts"].append(
                     (
                         *session,
                         instrument,
                         self.native.instrument_symbol(instrument),
                         opening_ltp,
+                        fields[4] or 1,
+                        multiplier,
                     )
                 )
             elif kind == 3:

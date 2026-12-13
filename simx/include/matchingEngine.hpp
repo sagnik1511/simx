@@ -22,10 +22,13 @@ struct BestPrices {
 
 class MatchingEngine {
 
-  const uint64_t startPrice = 50000;
-
   uint64_t tradeIdCounter = 0;
   std::array<uint64_t, INSTRUMENT_REGISTRY_SIZE> lastTradedPrices{};
+  std::array<uint64_t, INSTRUMENT_REGISTRY_SIZE> tickSizes = [] {
+    std::array<uint64_t, INSTRUMENT_REGISTRY_SIZE> sizes{};
+    sizes.fill(1);
+    return sizes;
+  }();
 
   // Keep the resource alive until the books and index have been destroyed.
   // Large allocations, such as index bucket arrays, go directly to the upstream allocator.
@@ -36,19 +39,28 @@ class MatchingEngine {
 
   std::pmr::unordered_map<uint64_t, OrderLocation> orderIdx{&bookNodes};
 
-  bool validPrice(uint64_t price) const {
-    return price >= startPrice - MAX_PRICE_RANGE &&
-           price <= startPrice + MAX_PRICE_RANGE;
+  static bool validPrice(uint64_t price) { return price <= MAX_PRICE; }
+
+  static uint64_t priceIndex(uint64_t price, uint64_t tickSize) {
+    return tickSize == 1 ? price : price / tickSize;
   }
+
+  void restOrder(Instrument symbol, Order *order, uint64_t index);
 
   OrderBook &ensureBook(Instrument symbol);
   Order *removeOrder(const Instrument &symbol, uint64_t orderId);
 
 public:
-  const uint64_t priceLevels = MAX_PRICE_RANGE * 2 + 1;
+  static constexpr uint64_t priceLevels = MAX_PRICE + 1;
   MatchingEngine() = default;
   explicit MatchingEngine(const std::filesystem::path &ltpDirectory);
   ~MatchingEngine() = default;
+
+  // Configure the integer step before this instrument's book is allocated.
+  void setTickSize(Instrument symbol, uint64_t tickSize);
+
+  // Number of allocated slots on one side of this instrument's book.
+  size_t allocatedPriceLevels(Instrument symbol) const;
 
   // Run before trading. expectedLiveOrders is the total across active books.
   void warmUp(const std::vector<Instrument> &activeInstruments,

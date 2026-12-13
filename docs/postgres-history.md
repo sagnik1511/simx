@@ -73,6 +73,13 @@ preserved. The replay restores the dates whose journals are available in
 the runtime directory. A different resolved path uses a new schema, so
 use the same initialization and replay procedure after a directory move.
 
+Rerun `services.history --init` for each existing runtime schema before
+starting the updated REST service or ingester. The migration preserves
+the old decimal `tick_size` column as `price_multiplier` and adds
+`tick_size_units` with a default of 1. Older journals likewise replay
+with a one-unit step. New contract journal records persist both values
+so archived REST responses use the original session grid.
+
 ## Historical REST queries
 
 Use `trading_date=YYYY-MM-DD` on the following routes.

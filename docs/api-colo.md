@@ -23,7 +23,7 @@ in place of that gateway.
 | Attach order | Control socket | C++ helper | Your role |
 | ---: | --- | --- | --- |
 | 1, if a public socket was configured | `PUBLIC_SOCKET` | `receiveMarketDataChannel(fd)` | One public event consumer. The TCP distributor can own this socket instead. |
-| 2 | `RESPONSE_SOCKET` | `receiveOrderResponseChannel(fd)` | Read private results with `tryReceive(result)`. |
+| 2 | `RESPONSE_SOCKET` | `receiveOrderResponseChannel(fd)` | Read private events with `tryReceive(event)`. |
 | 3 | `ORDER_SOCKET` | `receiveOrderChannel(fd)` | Publish commands with `trySend(command)`. |
 
 Attach order matters because the worker hands off descriptors in this
@@ -48,7 +48,7 @@ backpressure, descriptor ownership, and the order ring ABI.
 | `action` | `OrderAction::New`, `Cancel`, or `Replace`. |
 | `side`, `kind` | For New, `OrderSide::Buy` or `Sell` and `OrderKind::Limit` or `Market`. Leave these zero for Cancel and Replace. |
 | `orderId` | Zero for New. The exchange-assigned live ID for Cancel or Replace. |
-| `priceTicks`, `quantity` | Limit New and Replace supply both. Market New supplies quantity and leaves price zero. Cancel leaves both zero. |
+| `priceTicks`, `quantity` | Limit New and Replace supply both. Price is in unsigned wire units and must be a multiple of `tick_size`. Market New supplies quantity and leaves price zero. Cancel leaves both zero. |
 | `ingressSequence`, `gatewayReceiveNs` | Producer-assigned sequence and receive timestamp. A gateway-compatible producer uses one increasing sequence per partition and a local monotonic timestamp in nanoseconds. The worker consumes FIFO and echoes the sequence. |
 | `reserved` | Zero. |
 
@@ -57,12 +57,16 @@ and ingress sequence. It includes the assigned or targeted order ID,
 status, rejection reason, filled and working quantities, and `responseNs`
 in Unix epoch nanoseconds. The
 [private result semantics](api-reference.md#private-result-semantics) also
-apply to the TCP API.
+apply to the TCP API. Read each 64-byte `OrderEvent` and check its type
+before calling `asResult()` or `asFill()`. `OrderFill` carries the same
+[raw execution fields as TCP](api-rest-tcp.md#private-fill), plus the
+recipient's participant and session IDs. The response ring ABI changed
+with these tagged records. Build both SHM endpoints together.
 
 `trySend` returning false means the ring is full and this command was not
-enqueued. Drain results while waiting for space. `tryReceive` returning
-false means the result ring is empty at that instant. A full private
-result ring can stall the matching worker. Drain pending results before
+enqueued. Drain fills and results while waiting for space. `tryReceive`
+returning false means the private ring is empty at that instant. A full
+private ring can stall the matching worker. Drain pending events before
 closing the controls when ending a session.
 
 ## Order commands
@@ -70,6 +74,8 @@ closing the controls when ending a session.
 Every command uses the native `OrderCommand` layout. The binary TCP
 layout is documented separately. An example request sequence for ALPHA
 uses instrument ID 0 and a nonzero participant ID assigned to the producer.
+These prices assume the standalone worker's default one-unit step.
+For configured instruments, use the [contract price grid](api-rest.md#authentication-and-formats).
 
 | Operation | `action` | Fields to set in addition to the shared identifiers |
 | --- | --- | --- |
@@ -168,19 +174,26 @@ int main(int argc, char **argv) try {
       throw std::runtime_error("Order ring full");
     }
 
-    OrderResult result{};
     const auto deadline = Clock::now() + std::chrono::seconds(5);
-    while (!replies.tryReceive(result)) {
-      if (Clock::now() >= deadline) {
-        throw std::runtime_error("Reply timed out. Order outcome is unknown.");
+    OrderEvent event{};
+    while (Clock::now() < deadline) {
+      if (!replies.tryReceive(event)) {
+        std::this_thread::yield();
+        continue;
       }
-      std::this_thread::yield();
+      if (event.type == PrivateEventType::Fill) {
+        const auto fill = event.asFill();
+        std::cout << "Fill " << fill.tradeId << " at raw price " << fill.priceUnits << '\n';
+        continue;
+      }
+      const auto result = event.asResult();
+      if (result.requestId != command.requestId || result.sessionId != command.sessionId ||
+          result.status != expected) {
+        throw std::runtime_error("Unexpected matching result");
+      }
+      return result;
     }
-    if (result.requestId != command.requestId || result.sessionId != command.sessionId ||
-        result.status != expected) {
-      throw std::runtime_error("Unexpected matching result");
-    }
-    return result;
+    throw std::runtime_error("Reply timed out. Order outcome is unknown.");
   };
 
   OrderCommand add{};

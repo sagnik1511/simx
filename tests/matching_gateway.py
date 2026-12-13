@@ -126,10 +126,27 @@ def run(bin_dir, directory, private_tcp=False, gateway_program="order-transport"
             ]
             expect(row[:-1] == expected and row[-1] > 0, f"Expected {expected}, got {row}")
 
+        def fills(trade, taker_order, maker_order, price, quantity, *, instrument=0):  # pylint: disable=too-many-arguments
+            expected = [
+                (20, 1, instrument, trade, taker_order, price, quantity, sequence + 1),
+                (10, 2, instrument, trade, maker_order, price, quantity, sequence + 1),
+            ]
+            for wanted, client in zip(expected, (bob, alice)):
+                if private_tcp:
+                    row = (wanted[0], *tcp_fill(client))
+                else:
+                    tag, *words = read_line(consumer).split()
+                    expect(tag == b"fill", "SHM ring routes a tagged fill")
+                    shm_fields = tuple(map(int, words))
+                    order = (1, 3, 4, 0, 2, 5, 6, 7, 8)
+                    row = tuple(shm_fields[index] for index in order)
+                expect(row[:-1] == wanted and row[-1] > 0, f"Expected fill {wanted}, got {row}")
+
         with login(port, 10, token_a) as alice, login(port, 20, token_b) as bob:
             alice.sendall(frame(10, 1, 1, side=2, kind=1, price=100, quantity=10))
             result(10, 1, 1, 1, 1, 0, 0, 10)
             bob.sendall(frame(20, 1, 1, side=1, kind=2, quantity=4))
+            fills(1, 2, 1, 100, 4)
             result(20, 1, 1, 2, 3, 0, 4, 0)
 
             bob.sendall(frame(20, 2, 2, order=1))
@@ -139,6 +156,7 @@ def run(bin_dir, directory, private_tcp=False, gateway_program="order-transport"
             alice.sendall(frame(10, 3, 3, order=1, price=101, quantity=7))
             result(10, 3, 3, 1, 1, 0, 0, 7)
             bob.sendall(frame(20, 3, 1, side=1, kind=2, quantity=10))
+            fills(2, 3, 1, 101, 7)
             result(20, 3, 1, 3, 2, 0, 7, 0)
             alice.sendall(frame(10, 4, 2, order=1))
             result(10, 4, 2, 1, 5, 2, 0, 0)
@@ -157,6 +175,7 @@ def run(bin_dir, directory, private_tcp=False, gateway_program="order-transport"
             bob.sendall(frame(20, 7, 1, instrument=1, side=1, kind=1, price=90, quantity=5))
             result(20, 7, 1, 6, 1, 0, 0, 5, instrument=1)
             bob.sendall(frame(20, 8, 3, instrument=1, order=6, price=101, quantity=5))
+            fills(3, 6, 5, 100, 3, instrument=1)
             result(20, 8, 3, 6, 2, 0, 3, 2, instrument=1)
             alice.sendall(frame(10, 7, 2, instrument=1, order=5))
             result(10, 7, 2, 5, 5, 2, 0, 0, instrument=1)
@@ -274,13 +293,30 @@ def run(bin_dir, directory, private_tcp=False, gateway_program="order-transport"
         kill_children(children)
 
 
-def tcp_result(client, participant):
-    """Read and decode one private order result."""
-    payload = bytearray()
-    while len(payload) < 54:
-        chunk = client.recv(54 - len(payload))
-        expect(bool(chunk), "Session closed before its order result")
+def private_frame(client):
+    """Read one complete private frame using its leading type."""
+    payload = bytearray(client.recv(1))
+    expect(payload and payload[0] in (3, 4), "Unknown or incomplete private frame")
+    size = 54 if payload[0] == 3 else 52
+    while len(payload) < size:
+        chunk = client.recv(size - len(payload))
+        expect(bool(chunk), "Session closed before a complete private frame")
         payload.extend(chunk)
+    return payload
+
+
+def tcp_fill(client):
+    """Decode the next private execution frame."""
+    payload = private_frame(client)
+    expect(payload[0] == 4, "Expected a private fill")
+    return struct.unpack("!BH6Q", payload[1:])
+
+
+def tcp_result(client, participant):
+    """Read through fills to the next private order result."""
+    payload = private_frame(client)
+    while payload[0] == 4:
+        payload = private_frame(client)
     kind, action, status, reason, instrument, request, order, seq, filled, working, timestamp = (
         struct.unpack("!BBBBH6Q", payload)
     )

@@ -12,6 +12,7 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <vector>
 
 namespace {
 
@@ -79,6 +80,86 @@ void testFullAndWraparound() {
     }
     require(!receiver.tryReceive(received), "Drained queue should be empty");
   }
+}
+
+void testPrivateBatch() {
+  auto receiver = OrderResponseChannel::create();
+  auto sender = OrderResponseChannel::attach(receiver.descriptor());
+  constexpr auto capacity = OrderResponseChannel::capacity;
+  std::vector<OrderEvent> input;
+  input.reserve(capacity * 2);
+  for (std::uint64_t i = 0; i < capacity * 2; ++i) {
+    if (i % 2 == 0) {
+      input.emplace_back(OrderFill{i, i + 100, i + 200, 1, i + 1, i + 300, 7, 3,
+                                   OrderSide::Sell, 12});
+    } else {
+      OrderResult result{};
+      result.ingressSequence = i + 1;
+      result.sessionId = 12;
+      input.emplace_back(result);
+    }
+  }
+
+  std::vector<OrderEvent> received(capacity * 2);
+  require(receiver.tryReceive(received.data(), capacity) == 0, "Empty batch");
+  require(sender.trySend(input.data(), capacity - 3) == capacity - 3,
+          "Seed the ring");
+  require(receiver.tryReceive(received.data(), capacity, capacity - 2) == 0,
+          "A short batch leaves the available records queued");
+  const auto firstRead = receiver.tryReceive(received.data(), capacity - 5);
+  require(firstRead == capacity - 5, "Receive a prefix and leave two enqueued");
+  const auto nextWrite = capacity - 3;
+  const auto written = sender.trySend(input.data() + nextWrite, capacity);
+  require(written == capacity - 2,
+          "Accept the fitting prefix across the ring wrap");
+  require(!sender.trySend(input[nextWrite + written]),
+          "Full-ring backpressure");
+  require(receiver.tryReceive(received.data() + firstRead, capacity) ==
+              capacity,
+          "Read the full ring across the wrap");
+  const auto count = firstRead + capacity;
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto &event = received[i];
+    require(event.type == input[i].type && event.sessionId == 12,
+            "Private event type and route");
+    if (event.type == PrivateEventType::Fill) {
+      const auto fill = event.asFill();
+      require(fill.tradeId == i && fill.orderId == i + 100 &&
+                  fill.priceUnits == i + 200 && fill.ingressSequence == i + 1 &&
+                  fill.side == OrderSide::Sell,
+              "Batched SHM keeps raw fill data and order");
+    } else {
+      require(event.asResult().ingressSequence == i + 1,
+              "Results stay ordered through the wrap");
+    }
+  }
+  require(receiver.tryReceive(received.data(), capacity) == 0,
+          "Batched drain leaves the ring empty");
+}
+
+void testOrderWake() {
+  auto consumer = OrderChannel::create();
+  auto producer = OrderChannel::attach(consumer.descriptor());
+  require(!armOrderWake(consumer),
+          "Direct SHM order producers do not opt into wake-ups");
+  enableOrderWake(producer);
+  require(armOrderWake(consumer), "An empty order ring can arm a wake-up");
+  require(producer.trySend(makeCommand(0)),
+          "Publish a command while the receiver is armed");
+  require(takeOrderWake(producer),
+          "The producer owes a wake for the first queued command");
+  require(producer.trySend(makeCommand(1)),
+          "Publish another command before draining");
+  require(!takeOrderWake(producer),
+          "One wake suffices for both queued commands");
+  require(!armOrderWake(consumer), "Already pending commands prevent blocking");
+  OrderCommand command{};
+  require(consumer.tryReceive(command) && equals(command, makeCommand(0)),
+          "Read first woken command");
+  require(consumer.tryReceive(command) && equals(command, makeCommand(1)),
+          "Read second woken command");
+  require(armOrderWake(consumer), "An empty command ring can rearm");
+  require(takeOrderWake(producer), "The next wake is armed independently");
 }
 
 void testMarketWake() {
@@ -226,6 +307,8 @@ int main() try {
   testFullAndWraparound();
   testInvalidDescriptor();
   testMarketWake();
+  testOrderWake();
+  testPrivateBatch();
   testTwoProcesses();
   std::cout << "SHM order transport checks passed\n";
 } catch (const std::exception &error) {

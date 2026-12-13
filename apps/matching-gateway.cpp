@@ -93,7 +93,6 @@ int pollControls(pollfd *peers, nfds_t count) {
   if (ready < 0) {
     socketError("Check matching gateway control socket");
   }
-  // No control data is expected after the descriptor handoff.
   return ready;
 }
 
@@ -106,13 +105,16 @@ struct LiveOrder {
   LiveOrder(std::uint64_t id, Side side, const OrderCommand &command)
       : order(id, side, OrderType::LIMIT, command.priceTicks, command.quantity,
               command.gatewayReceiveNs),
-        participantId(command.participantId), instrumentId(command.instrumentId),
-        participantSlot(command.participantSlot) {}
+        participantId(command.participantId),
+        instrumentId(command.instrumentId),
+        participantSlot(command.participantSlot), sessionId(command.sessionId) {
+  }
 
   Order order;
   std::uint32_t participantId;
   Instrument instrumentId;
   simx::ParticipantSlot participantSlot;
+  std::uint32_t sessionId;
 };
 
 ResponseStatus responseStatus(OrderStatus status) {
@@ -134,12 +136,38 @@ struct Quote {
   std::uint64_t askQuantity{};
 };
 
+struct PriceGrid {
+  std::uint64_t tickSize = 1;
+  std::uint64_t coefficient = 1;
+  std::uint64_t scale = 0;
+};
+
+std::vector<PriceGrid> parsePriceGrids(std::string_view argument, std::size_t instruments,
+                                       bool legacy) {
+  const auto fields = simx::parseIds<std::uint64_t>(argument, 0, 999'999'999'999'999'999ULL);
+  const auto stride = legacy ? 2U : 3U;
+  if (fields.size() != stride * instruments) {
+    throw std::invalid_argument("Expected price grid settings for every instrument");
+  }
+  std::vector<PriceGrid> grids;
+  grids.reserve(instruments);
+  for (std::size_t i = 0; i < fields.size(); i += stride) {
+    const auto tickSize = legacy ? 1 : fields[i];
+    const auto coefficient = fields[i + stride - 2];
+    const auto scale = fields[i + stride - 1];
+    if (tickSize == 0 || tickSize > MAX_PRICE || coefficient == 0 || scale > 18) {
+      throw std::invalid_argument("Invalid tick size or price multiplier");
+    }
+    grids.push_back({tickSize, coefficient, scale});
+  }
+  return grids;
+}
+
 class MatchingWorker {
 public:
   MatchingWorker(const std::filesystem::path &ltpDirectory, bool publishMarket,
-                 std::vector<Instrument> instruments, simx::PartitionSnapshot *snapshot,
-                 simx::SessionJournal *journal)
-      : engine_(ltpDirectory), snapshot_(snapshot), journal_(journal) {
+                 std::vector<Instrument> instruments, const std::vector<PriceGrid> &grids)
+      : engine_(ltpDirectory) {
     constexpr std::size_t expectedDepth = 4096;
     if (instruments.empty()) {
       instruments.reserve(INSTRUMENT_REGISTRY_SIZE);
@@ -147,17 +175,14 @@ public:
         instruments.push_back(instrument);
       }
     }
-    for (const auto instrument : instruments) {
+    for (std::size_t index = 0; index < instruments.size(); ++index) {
+      const auto instrument = instruments[index];
       if (allowed_[instrument]) {
         throw std::invalid_argument("Duplicate instrument in matching partition");
       }
       allowed_[instrument] = true;
-      if (snapshot_) {
-        const auto price = engine_.lastTradedPrice(instrument);
-        snapshot_->openingPrice(instrument, price);
-        if (journal_) {
-          journal_->append({simx::JournalKind::Contract, {instrument, price}});
-        }
+      if (!grids.empty()) {
+        engine_.setTickSize(instrument, grids[index].tickSize);
       }
     }
     engine_.warmUp(instruments, expectedDepth);
@@ -167,10 +192,29 @@ public:
       quoteDepth_->reserve(expectedDepth);
     }
     trades_.reserve(OrderChannel::capacity);
+    fills_.reserve(expectedDepth * 2);
+  }
+
+  void attachHistory(simx::PartitionSnapshot &snapshot, simx::SessionJournal *journal,
+                     const std::vector<Instrument> &instruments,
+                     const std::vector<PriceGrid> &grids) {
+    snapshot_ = &snapshot;
+    journal_ = journal;
+    for (std::size_t index = 0; index < instruments.size(); ++index) {
+      const auto instrument = instruments[index];
+      const auto price = engine_.lastTradedPrice(instrument);
+      snapshot.openingPrice(instrument, price);
+      if (journal) {
+        const auto grid = grids.empty() ? PriceGrid{} : grids[index];
+        journal->append({simx::JournalKind::Contract,
+                         {instrument, price, grid.coefficient, grid.scale, grid.tickSize}});
+      }
+    }
   }
 
   OrderResult execute(const OrderCommand &command) {
     trades_.clear();
+    fills_.clear();
     OrderResult result{};
     result.requestId = command.requestId;
     result.ingressSequence = command.ingressSequence;
@@ -195,6 +239,8 @@ public:
     }
     return reject(result, RejectReason::InvalidCommand);
   }
+
+  const std::vector<OrderEvent> &fills() const noexcept { return fills_; }
 
   bool publishMarket(const OrderResult &result, MarketDataChannel &market) {
     if (result.status == ResponseStatus::Rejected) {
@@ -308,8 +354,20 @@ private:
       const auto entry = liveOrders_.find(counterparty);
       if (entry != liveOrders_.end()) {
         const auto &resting = entry->second;
+        const bool aggressorBought = trade.buyOrderId == orderId;
+        const auto buyOrSell =
+            aggressorBought ? OrderSide::Buy : OrderSide::Sell;
+        const auto restingSide =
+            aggressorBought ? OrderSide::Sell : OrderSide::Buy;
+        fills_.emplace_back(
+            OrderFill{trade.tradeId, orderId, trade.price, trade.quantity,
+                      result.ingressSequence, trade.ts, result.participantId,
+                      result.instrumentId, buyOrSell, result.sessionId});
+        fills_.emplace_back(
+            OrderFill{trade.tradeId, counterparty, trade.price, trade.quantity,
+                      result.ingressSequence, trade.ts, resting.participantId,
+                      result.instrumentId, restingSide, resting.sessionId});
         if (updateSnapshot) {
-          const bool aggressorBought = trade.buyOrderId == orderId;
           const auto buyerSlot = aggressorBought ? command.participantSlot : resting.participantSlot;
           const auto sellerSlot = aggressorBought ? resting.participantSlot : command.participantSlot;
           snapshot_->recordFill(trade, result.instrumentId, buyerSlot, sellerSlot);
@@ -402,6 +460,7 @@ private:
       if (result.workingQuantity == 0) {
         liveOrders_.erase(entry);
       } else {
+        entry->second.sessionId = command.sessionId;
         addQuoteVolume(entry->second);
       }
     }
@@ -412,10 +471,11 @@ private:
   std::pmr::unsynchronized_pool_resource orderStorage_;
   std::pmr::unordered_map<std::uint64_t, LiveOrder> liveOrders_{&orderStorage_};
   MatchingEngine engine_;
-  simx::PartitionSnapshot *snapshot_;
-  simx::SessionJournal *journal_;
+  simx::PartitionSnapshot *snapshot_ = nullptr;
+  simx::SessionJournal *journal_ = nullptr;
   std::array<bool, INSTRUMENT_REGISTRY_SIZE> allowed_{};
   std::vector<Trade> trades_;
+  std::vector<OrderEvent> fills_;
   std::uint64_t nextOrderId_{};
   std::uint64_t marketSequence_{};
   std::optional<std::pmr::unordered_map<std::uint64_t, __uint128_t>> quoteDepth_;
@@ -462,16 +522,37 @@ void runSession(MatchingWorker &worker, const ControlListener &orderListener,
       if (++emptyPolls == 64) {
         emptyPolls = 0;
         const auto now = Clock::now();
-        if (now >= nextControlCheck) {
-          pollControls(peers, 2);
+        const bool armed = armOrderWake(orders);
+        if (armed || now >= nextControlCheck) {
+          if (armed) {
+            int ready;
+            do {
+              ready = poll(peers, 2, -1);
+            } while (ready < 0 && errno == EINTR);
+            if (ready < 0) {
+              socketError("Wait for an order wake-up");
+            }
+          } else {
+            pollControls(peers, 2);
+          }
           if (peers[1].revents != 0) {
-            // In TCP reply mode the two control sockets can close in either order.
             break;
           }
-          ingressClosed = peers[0].revents != 0;
-          nextControlCheck = now + controlInterval;
+          if (peers[0].revents != 0) {
+            char notices[64];
+            ssize_t bytes;
+            do {
+              bytes =
+                  recv(orderPeer.get(), notices, sizeof(notices), MSG_DONTWAIT);
+            } while (bytes < 0 && errno == EINTR);
+            ingressClosed = bytes == 0 || (bytes < 0 && errno != EAGAIN &&
+                                           errno != EWOULDBLOCK);
+          }
+          nextControlCheck = Clock::now() + controlInterval;
         }
-        sched_yield();
+        if (!armed) {
+          sched_yield();
+        }
       }
       continue;
     }
@@ -487,11 +568,10 @@ void runSession(MatchingWorker &worker, const ControlListener &orderListener,
           result.filledQuantity, result.workingQuantity, command.gatewayReceiveNs}});
     }
     const bool wakeMarket = market && worker.publishMarket(result, *market);
-    bool sent = responses.trySend(result);
     if (wakeMarket) {
       notifyMarket(marketPeer);
     }
-    while (!sent) {
+    const auto waitForCapacity = [&] {
       const auto now = Clock::now();
       if (now >= nextControlCheck) {
         if (peerClosed(responsePeer.get())) {
@@ -500,18 +580,43 @@ void runSession(MatchingWorker &worker, const ControlListener &orderListener,
         nextControlCheck = now + controlInterval;
       }
       sched_yield();
-      sent = responses.trySend(result);
+    };
+    const auto sendPrivate = [&](const OrderEvent &event) {
+      while (!responses.trySend(event)) {
+        waitForCapacity();
+      }
+    };
+
+    const auto &fills = worker.fills();
+    // Keep individual publication on the common path. Sweeps can make a
+    // meaningful batch visible without waiting for other orders.
+    if (fills.size() < 64) {
+      for (const auto &fill : fills) {
+        sendPrivate(fill);
+      }
+    } else {
+      for (std::size_t offset = 0; offset < fills.size();) {
+        const auto sent =
+            responses.trySend(fills.data() + offset, fills.size() - offset);
+        if (sent == 0) {
+          waitForCapacity();
+        }
+        offset += sent;
+      }
     }
+    sendPrivate(OrderEvent(result));
   }
 }
 
 void run(const char *orderPath, const char *responsePath, const std::string &date,
          const std::filesystem::path &ltpDirectory, const char *publicPath,
          const char *snapshotPath = nullptr, std::vector<Instrument> instruments = {},
-         const std::vector<std::uint32_t> &participants = {}, bool recordHistory = true) {
+         const std::vector<std::uint32_t> &participants = {}, bool recordHistory = true,
+         const std::vector<PriceGrid> &grids = {}) {
   if (date.size() != 8 || date.find_first_not_of("0123456789") != std::string::npos) {
     throw std::invalid_argument("Trading date must use YYYYMMDD");
   }
+  MatchingWorker worker(ltpDirectory, publicPath != nullptr, instruments, grids);
   std::optional<simx::PartitionSnapshot> snapshot;
   std::optional<simx::SessionJournal> journal;
   if (snapshotPath) {
@@ -523,9 +628,8 @@ void run(const char *orderPath, const char *responsePath, const std::string &dat
       }
     }
     snapshot.emplace(snapshotPath, date, participants);
+    worker.attachHistory(*snapshot, journal ? &*journal : nullptr, instruments, grids);
   }
-  MatchingWorker worker(ltpDirectory, publicPath != nullptr, std::move(instruments),
-                        snapshot ? &*snapshot : nullptr, journal ? &*journal : nullptr);
   std::filesystem::create_directories(ltpDirectory);
   auto orders = OrderChannel::create();
   setOrderParticipants(orders, participants);
@@ -580,14 +684,29 @@ void readChannel(const char *path, ReadChannel receiveChannel, PrintRecord print
 }
 
 void readResponses(const char *path) {
-  readChannel<OrderResult>(path, receiveOrderResponseChannel, [](const OrderResult &result) {
-    std::cout << result.ingressSequence << ' ' << result.participantId << ' ' << result.requestId
-              << ' ' << static_cast<unsigned>(result.action) << ' ' << result.orderId
-              << ' ' << static_cast<unsigned>(result.status) << ' '
-              << static_cast<unsigned>(result.rejectReason) << ' ' << result.filledQuantity
-              << ' ' << result.workingQuantity << ' ' << result.instrumentId << ' '
-              << result.responseNs << std::endl;
-  });
+  readChannel<OrderEvent>(
+      path, receiveOrderResponseChannel, [](const OrderEvent &event) {
+        if (event.type == PrivateEventType::Fill) {
+          const auto fill = event.asFill();
+          std::cout << "fill " << fill.tradeId << ' ' << fill.participantId
+                    << ' ' << fill.orderId << ' '
+                    << static_cast<unsigned>(fill.side) << ' '
+                    << fill.instrumentId << ' ' << fill.priceUnits << ' '
+                    << fill.quantity << ' ' << fill.ingressSequence << ' '
+                    << fill.eventNs << std::endl;
+          return;
+        }
+        const auto result = event.asResult();
+        std::cout << result.ingressSequence << ' ' << result.participantId
+                  << ' ' << result.requestId << ' '
+                  << static_cast<unsigned>(result.action) << ' '
+                  << result.orderId << ' '
+                  << static_cast<unsigned>(result.status) << ' '
+                  << static_cast<unsigned>(result.rejectReason) << ' '
+                  << result.filledQuantity << ' ' << result.workingQuantity
+                  << ' ' << result.instrumentId << ' ' << result.responseNs
+                  << std::endl;
+      });
 }
 
 void readMarket(const char *path) {
@@ -603,14 +722,28 @@ void readMarket(const char *path) {
 int main(int argc, char **argv) try {
   if ((argc == 6 || argc == 7) && std::string_view(argv[1]) == "run") {
     run(argv[2], argv[3], argv[4], argv[5], argc == 7 ? argv[6] : nullptr);
-  } else if ((argc == 10 || argc == 11) && std::string_view(argv[1]) == "run-partition") {
-    if (argc == 11 && std::string_view(argv[10]) != "--no-journal") {
-      throw std::invalid_argument("Expected --no-journal for a history-disabled run");
-    }
+  } else if (argc >= 10 && std::string_view(argv[1]) == "run-partition") {
     const auto instruments = simx::parseIds<Instrument>(argv[8], 0, INSTRUMENT_REGISTRY_SIZE - 1);
     const auto participants = simx::parseIds<std::uint32_t>(
         argv[9], 1, std::numeric_limits<std::uint32_t>::max());
-    run(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], instruments, participants, argc == 10);
+    bool recordHistory = true;
+    std::vector<PriceGrid> grids;
+    constexpr std::string_view gridFlag = "--price-grids=";
+    constexpr std::string_view legacyFlag = "--tick-sizes=";
+    for (int i = 10; i < argc; ++i) {
+      const std::string_view option(argv[i]);
+      if (option == "--no-journal" && recordHistory) {
+        recordHistory = false;
+      } else if (option.substr(0, gridFlag.size()) == gridFlag && grids.empty()) {
+        grids = parsePriceGrids(option.substr(gridFlag.size()), instruments.size(), false);
+      } else if (option.substr(0, legacyFlag.size()) == legacyFlag && grids.empty()) {
+        grids = parsePriceGrids(option.substr(legacyFlag.size()), instruments.size(), true);
+      } else {
+        throw std::invalid_argument("Unknown or repeated run-partition option");
+      }
+    }
+    run(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], instruments, participants,
+        recordHistory, grids);
   } else if (argc == 3 && std::string_view(argv[1]) == "responses") {
     readResponses(argv[2]);
   } else if (argc == 3 && std::string_view(argv[1]) == "public") {
@@ -618,7 +751,8 @@ int main(int argc, char **argv) try {
   } else {
     std::cerr << "Usage: " << argv[0] << " run ORDER_SOCKET RESPONSE_SOCKET YYYYMMDD LTP_DIR [PUBLIC_SOCKET]\n"
               << "       " << argv[0] << " run-partition ORDER_SOCKET RESPONSE_SOCKET YYYYMMDD "
-                 "LTP_DIR PUBLIC_SOCKET SNAPSHOT INSTRUMENT_IDS PARTICIPANT_IDS [--no-journal]\n"
+                 "LTP_DIR PUBLIC_SOCKET SNAPSHOT INSTRUMENT_IDS PARTICIPANT_IDS [--no-journal] "
+                 "[--price-grids=STEP,COEFFICIENT,SCALE,...]\n"
               << "       " << argv[0] << " responses RESPONSE_SOCKET\n"
               << "       " << argv[0] << " public PUBLIC_SOCKET\n";
     return 1;

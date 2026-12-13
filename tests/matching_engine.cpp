@@ -951,6 +951,50 @@ static void testLtpSession() {
 // Main
 // ============================================================
 
+static void testTickGrid() {
+  MatchingEngine engine;
+  engine.setTickSize(0, 5);
+  engine.setTickSize(2, 3);
+  engine.warmUp({0, 1, 2}, 8);
+  expect(engine.allocatedPriceLevels(0) == 20'001, "Grid: only legal slots allocated");
+  expect(engine.allocatedPriceLevels(1) == 100'001, "Grid: unit steps preserve full range");
+  expect(engine.allocatedPriceLevels(2) == 33'334, "Grid: upper bound rounds down");
+
+  std::vector<Trade> trades;
+  Order offGrid(1, Side::SELL, OrderType::LIMIT, 501, 1, 0);
+  Order ask(2, Side::SELL, OrderType::LIMIT, 505, 2, 0);
+  Order nextAsk(3, Side::SELL, OrderType::LIMIT, 510, 1, 0);
+  Order market(4, Side::BUY, OrderType::MARKET, 0, 3, 0);
+  Order otherBook(5, Side::BUY, OrderType::LIMIT, 501, 1, 0);
+  Order lastSlot(6, Side::BUY, OrderType::LIMIT, 99'999, 1, 0);
+  Order aboveLastSlot(7, Side::BUY, OrderType::LIMIT, 100'000, 1, 0);
+
+  expect(engine.execute(0, &offGrid, trades).status == OrderStatus::REJECTED,
+         "Grid: reject off-grid limit");
+  expect(engine.execute(0, &ask, trades).status == OrderStatus::ACCEPTED,
+         "Grid: accept valid limit");
+  expect(engine.execute(0, &nextAsk, trades).status == OrderStatus::ACCEPTED,
+         "Grid: accept adjacent slot");
+  expect(engine.modify(0, ask.orderId, 506, 1, trades).status == OrderStatus::REJECTED,
+         "Grid: reject off-grid replace");
+  expect(ask.price == 505 && ask.remQuantity == 2 && engine.bestPrices(0).ask == 505,
+         "Grid: rejected replace preserves original price and size");
+  expect(engine.execute(0, &market, trades).status == OrderStatus::FILLED,
+         "Grid: market order sweeps valid slots");
+  expect(trades.size() == 2 && trades[0].price == 505 && trades[1].price == 510 &&
+             engine.lastTradedPrice(0) == 510,
+         "Grid: trades, best prices and LTP use raw prices");
+  expect(engine.execute(1, &otherBook, trades).status == OrderStatus::ACCEPTED,
+         "Grid: steps are per instrument");
+  expect(engine.execute(2, &lastSlot, trades).status == OrderStatus::ACCEPTED &&
+             engine.execute(2, &aboveLastSlot, trades).status == OrderStatus::REJECTED,
+         "Grid: reject off-grid maximum");
+  expect(engine.cancel(2, lastSlot.orderId).second == &lastSlot &&
+             !engine.bestPrices(2).bid,
+         "Grid: cancel clears the last compact slot");
+  engine.cancel(1, otherBook.orderId);
+}
+
 int main() {
   std::cout << "\n";
   std::cout << "========================================\n";
@@ -995,6 +1039,7 @@ int main() {
   testValidInstrumentRouting();
   testWrongInstrumentCancel();
   testInvalidReplaceKeepsOriginal();
+  testTickGrid();
   testWarmUp();
   testPooledNodeReuse();
   testTradeBufferReuse();

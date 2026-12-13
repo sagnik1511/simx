@@ -80,6 +80,12 @@ def run(config: Config, *, sharded_gateway: bool = False):
                         partition.snapshot(config.trading_date),
                         symbols,
                         participants,
+                        "--price-grids="
+                        + ",".join(
+                            str(part)
+                            for contract in partition.contracts
+                            for part in contract.price_grid_parts
+                        ),
                     ],
                     "Matching gateway ready",
                 )

@@ -11,16 +11,16 @@ one producer and one consumer.
 
 The gateway supplies the authenticated participant and exact session identity.
 The worker assigns order IDs for New, checks ownership on Cancel and Replace,
-and returns one result per command. Public messages carry instrument, price,
-volume, and feed metadata.
+and returns one result per command. Trades also generate a raw-price fill for
+each owner. Public messages carry instrument, price, volume, and feed metadata.
 
-[![A New order starts at a logged-in client and fans out to one private result and optional public events](diagrams/command-flow.svg)](diagrams/command-flow.svg)
+[![A New order starts at a logged-in client and fans out to a private result, private fills on execution, and public events](diagrams/command-flow.svg)](diagrams/command-flow.svg)
 
 ## Queue lifecycle
 
 A SHM consumer advances the read position when it copies a record. The
 producer reuses the slot when its write position wraps. Private commands and
-results use backpressure when a ring fills. Late replies for a disconnected
+events use backpressure when a ring fills. Late replies for a disconnected
 session are discarded when read by the gateway.
 
 The public ring can drop new events under backpressure. The producer still

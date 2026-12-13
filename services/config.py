@@ -17,6 +17,14 @@ class Contract:
 
     symbol: str
     instrument_id: int
+    tick_size_units: int = 1
+    price_multiplier: str = "1"
+
+    @property
+    def price_grid_parts(self) -> tuple[int, int, int]:
+        """Return the wire step and decimal multiplier for the partition worker."""
+        _, _, fractional = self.price_multiplier.partition(".")
+        return self.tick_size_units, int(self.price_multiplier.replace(".", "")), len(fractional)
 
 
 @dataclass(frozen=True)
@@ -45,7 +53,50 @@ class Config:
     runtime_dir: Path
 
 
-def _load_contracts(symbols, native, used_symbols):
+def _positive_decimal(symbol, value, field):
+    if not isinstance(value, str) or not re.fullmatch(
+        r"(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,18})?", value
+    ):
+        raise ValueError(f"Invalid {field} for {symbol}: {value!r}")
+    value = value.rstrip("0").rstrip(".") if "." in value else value
+    coefficient = value.replace(".", "").lstrip("0")
+    if not coefficient or len(coefficient) > 18:
+        raise ValueError(f"Invalid {field} for {symbol}: {value!r}")
+    return value
+
+
+def _to_price_units(symbol, size, multiplier):
+    # As integer ratios, decimal prices can be checked without rounding.
+    numerator = int(size.replace(".", "")) * 10 ** len(multiplier.partition(".")[2])
+    denominator = int(multiplier.replace(".", "")) * 10 ** len(size.partition(".")[2])
+    units, remainder = divmod(numerator, denominator)
+    if remainder:
+        raise ValueError(f"Tick size for {symbol} must be a whole multiple of its price multiplier")
+    return units
+
+
+def _load_price_grids(data):
+    sizes = data.get("tick_sizes", {})
+    multipliers = data.get("price_multipliers", {})
+    if not isinstance(sizes, dict) or not isinstance(multipliers, dict):
+        raise ValueError("tick_sizes and price_multipliers must map assigned contract symbols")
+    grids = {}
+    for symbol in sizes.keys() | multipliers.keys():
+        size = sizes.get(symbol, 1)
+        if isinstance(size, str) and symbol not in multipliers:
+            # Older decimal tick sizes were the display multiplier for a unit step.
+            grids[symbol] = 1, _positive_decimal(symbol, size, "tick size")
+            continue
+        multiplier = _positive_decimal(symbol, multipliers.get(symbol, "1"), "price multiplier")
+        if isinstance(size, str):
+            size = _to_price_units(symbol, _positive_decimal(symbol, size, "tick size"), multiplier)
+        if not isinstance(size, int) or isinstance(size, bool) or not 1 <= size <= 100_000:
+            raise ValueError(f"Invalid tick size for {symbol}: {size!r}")
+        grids[symbol] = size, multiplier
+    return grids
+
+
+def _load_contracts(symbols, native, used_symbols, price_grids):
     contracts = []
     for symbol in symbols:
         if not isinstance(symbol, str) or not re.fullmatch(r"[A-Z]+", symbol):
@@ -54,27 +105,18 @@ def _load_contracts(symbols, native, used_symbols):
         if instrument < 0 or symbol in used_symbols:
             raise ValueError(f"Unknown or duplicate contract symbol {symbol}")
         used_symbols.add(symbol)
-        contracts.append(Contract(symbol, instrument))
+        contracts.append(Contract(symbol, instrument, *price_grids.get(symbol, (1, "1"))))
     if not contracts:
         raise ValueError("Each partition requires at least one contract")
     return tuple(contracts)
 
 
-def load_config(path: Path, native: NativeSnapshots, bin_dir: Path) -> Config:
-    """Resolve configuration paths and validate unique routing assignments."""
-    path = path.resolve()
-    data = json.loads(path.read_text())
-    date = data["trading_date"]
-    if not isinstance(date, str) or not re.fullmatch(r"[0-9]{8}", date):
-        raise ValueError("Trading date must use YYYYMMDD")
-    datetime.strptime(date, "%Y%m%d")
-    runtime_dir = (path.parent / data["runtime_dir"]).resolve()
-    credentials = (path.parent / data["credentials_file"]).resolve()
+def _load_partitions(entries, native, runtime_dir, price_grids):
     partitions = []
     used_ports = set()
     used_ids = set()
     used_symbols = set()
-    for entry in data["partitions"]:
+    for entry in entries:
         partition_id = entry["partition_id"]
         if (
             not isinstance(partition_id, int)
@@ -98,13 +140,32 @@ def load_config(path: Path, native: NativeSnapshots, bin_dir: Path) -> Config:
             Partition(
                 partition_id,
                 *ports,
-                _load_contracts(entry["symbols"], native, used_symbols),
+                _load_contracts(entry["symbols"], native, used_symbols, price_grids),
                 runtime_dir / str(partition_id),
             )
         )
     if not partitions:
         raise ValueError("Configure at least one partition")
-    return Config(date, credentials, tuple(partitions), bin_dir, runtime_dir)
+    if unknown := price_grids.keys() - used_symbols:
+        raise ValueError(
+            f"Price grid specified for unassigned contracts: {', '.join(sorted(unknown))}"
+        )
+    return tuple(partitions)
+
+
+def load_config(path: Path, native: NativeSnapshots, bin_dir: Path) -> Config:
+    """Resolve configuration paths and validate unique routing assignments."""
+    path = path.resolve()
+    data = json.loads(path.read_text())
+    date = data["trading_date"]
+    if not isinstance(date, str) or not re.fullmatch(r"[0-9]{8}", date):
+        raise ValueError("Trading date must use YYYYMMDD")
+    datetime.strptime(date, "%Y%m%d")
+    runtime_dir = (path.parent / data["runtime_dir"]).resolve()
+    credentials = (path.parent / data["credentials_file"]).resolve()
+    price_grids = _load_price_grids(data)
+    partitions = _load_partitions(data["partitions"], native, runtime_dir, price_grids)
+    return Config(date, credentials, partitions, bin_dir, runtime_dir)
 
 
 def load_credentials(path: Path) -> dict[int, bytes]:

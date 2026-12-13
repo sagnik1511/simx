@@ -78,8 +78,12 @@ Gateway-generated sequence and time fields appear only on the SHM side.
 | 10 | 6 | Reserved, zero |
 | 16 | 8 | Client request ID |
 | 24 | 8 | Exchange order ID, zero for New |
-| 32 | 8 | Integer price ticks |
+| 32 | 8 | Unsigned wire price |
 | 40 | 8 | Quantity |
+
+Clients convert display prices before sending a frame. The matching
+worker checks the unsigned price against the instrument's
+[wire grid](api-rest.md#authentication-and-formats).
 
 A malformed frame closes the offending connection. Client identity, order
 semantics, and execution responses belong to the exchange layer.
@@ -112,14 +116,24 @@ report local TCP submission.
 
 When the gateway is started with the matching worker's response socket, each
 command receives one result on the same TCP connection. The result is a
-54-byte frame in big-endian order. Use `client.receive()` after submitting
-a command. The call blocks until it reads a complete result or the connection
-fails. Compare the returned request ID with the submitted request.
+54-byte frame in big-endian order. A 52-byte
+[private fill frame](api-rest-tcp.md#private-fill) can arrive before the
+result or while an earlier order is resting. `client.receiveEvent()`
+reads one complete event. Upgrade private-stream clients to handle both types. Compare the result's request ID with the
+submitted request and deliver fill events to the order they identify.
 
 ```cpp
 auto client = OrderClient::login(9000, credential);
 client.submit(ClientNewLimitOrder{1, 0, OrderSide::Buy, 100, 10});
-const auto result = client.receive();
+for (;;) {
+  const auto event = client.receiveEvent();
+  if (event.type == PrivateEventType::Fill) {
+    onFill(event.asFill());
+    continue;
+  }
+  onResult(event.asResult());
+  break;
+}
 ```
 
 | Offset | Width | Field |

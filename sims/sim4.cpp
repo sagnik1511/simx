@@ -1,4 +1,5 @@
 #include "simx/simx.hpp"
+#include "simx/include/services/partitionConfig.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,7 +26,7 @@
 //
 //   - Simulated event time
 //   - Symbol-specific liquidity/activity
-//   - Symbol-specific tick size
+//   - Integer tick prices and symbol-specific spreads
 //   - Explicit fair value
 //   - Explicit spread model
 //   - Realistic depth profile
@@ -63,9 +64,6 @@ struct InstrumentConfig {
   Instrument id;
   const char *name;
 
-  // Minimum price movement.
-  double tickSize;
-
   // Typical spread in ticks.
   double spreadTicks;
 
@@ -99,7 +97,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
         0,
         "ALPHA",
         1.0,
-        1.0,
         0.020,
         1.00,
         1.00,
@@ -113,7 +110,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
         1,
         "BETA",
         1.0,
-        1.0,
         0.030,
         0.80,
         1.10,
@@ -126,7 +122,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
     {
         2,
         "GAMMA",
-        1.0,
         1.5,
         0.015,
         0.60,
@@ -141,7 +136,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
         3,
         "DELTA",
         1.0,
-        1.0,
         0.040,
         0.55,
         1.30,
@@ -154,7 +148,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
     {
         4,
         "EPSILON",
-        1.0,
         2.0,
         0.012,
         0.45,
@@ -169,7 +162,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
         5,
         "ZETA",
         1.0,
-        1.0,
         0.025,
         0.70,
         1.00,
@@ -182,7 +174,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
     {
         6,
         "ETA",
-        1.0,
         1.5,
         0.050,
         0.35,
@@ -196,7 +187,6 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
     {
         7,
         "THETA",
-        1.0,
         1.5,
         0.018,
         0.50,
@@ -215,15 +205,15 @@ static constexpr std::array<InstrumentConfig, NUM_INSTRUMENTS> INSTRUMENTS = {{
 
 struct InstrumentState {
 
-  double openingPrice;
-
-  double fairPrice;
-
-  double midPrice;
-
-  double bestBid;
-
-  double bestAsk;
+  // The simulator moves in compact tick slots. Orders carry slot * tickSize.
+  std::uint64_t tickSize;
+  std::int64_t minSlot;
+  std::int64_t maxSlot;
+  std::int64_t openingSlot;
+  std::int64_t fairSlot;
+  std::int64_t subTickRemainder;
+  std::int64_t bidSlot;
+  std::int64_t askSlot;
 
   // Persistent order-flow imbalance.
   //
@@ -440,13 +430,30 @@ static BenchmarkResult calculateResults(std::vector<uint64_t> &latencies,
 // Price helpers
 // ============================================================
 
-static double roundToTick(double price, double tickSize) {
+constexpr std::int64_t subTicksPerTick = 1'000'000;
 
-  return std::round(price / tickSize) * tickSize;
+static std::int64_t clampSlot(const InstrumentState &state, std::int64_t slot) {
+  return std::clamp(slot, state.minSlot, state.maxSlot);
 }
 
-static double clampPrice(double price) {
-  return std::clamp(price, 1.0, static_cast<double>(2 * MAX_PRICE_RANGE));
+static void moveFairPrice(InstrumentState &state, double movement) {
+  // Carry fractional shocks so repeated sub-tick moves can change the price.
+  const auto subTicks =
+      state.subTickRemainder + std::llround(movement * subTicksPerTick);
+  state.fairSlot = clampSlot(state, state.fairSlot + subTicks / subTicksPerTick);
+  state.subTickRemainder = subTicks % subTicksPerTick;
+  if ((state.fairSlot == state.minSlot && state.subTickRemainder < 0) ||
+      (state.fairSlot == state.maxSlot && state.subTickRemainder > 0)) {
+    state.subTickRemainder = 0;
+  }
+}
+
+static void setQuote(InstrumentState &state, double spreadTicks) {
+  const auto spread =
+      static_cast<std::int64_t>(std::llround(std::max(1.0, spreadTicks)));
+  state.bidSlot = std::min(state.maxSlot - 1, clampSlot(state, state.fairSlot - spread / 2));
+  state.askSlot =
+      std::max(state.bidSlot + 1, clampSlot(state, state.fairSlot + (spread + 1) / 2));
 }
 
 // ============================================================
@@ -512,14 +519,9 @@ updateMarketState(InstrumentState &state, const InstrumentConfig &config,
 
   double shock = config.beta * commonShock + idioShock(rng);
 
-  double meanReversion = 0.0005 * (state.openingPrice - state.fairPrice);
+  double meanReversion = 0.0005 * (state.openingSlot - state.fairSlot);
 
-  state.fairPrice +=
-      meanReversion + config.volatility * state.volatilityMultiplier * shock;
-
-  state.fairPrice = clampPrice(state.fairPrice);
-
-  state.fairPrice = roundToTick(state.fairPrice, config.tickSize);
+  moveFairPrice(state, meanReversion + config.volatility * state.volatilityMultiplier * shock);
 
   // ----------------------------------------------------------
   // Explicit spread
@@ -533,22 +535,7 @@ updateMarketState(InstrumentState &state, const InstrumentConfig &config,
       config.spreadTicks *
       (1.0 + 0.5 * (state.volatilityMultiplier - 1.0) + 0.35 * imbalance);
 
-  spreadTicks = std::max(spreadTicks, 1.0);
-
-  double halfSpread = 0.5 * spreadTicks * config.tickSize;
-
-  state.midPrice = roundToTick(state.fairPrice, config.tickSize);
-
-  state.bestBid = roundToTick(state.midPrice - halfSpread, config.tickSize);
-
-  state.bestAsk = roundToTick(state.midPrice + halfSpread, config.tickSize);
-
-  state.bestBid = std::max(state.bestBid, config.tickSize);
-
-  if (state.bestAsk <= state.bestBid) {
-
-    state.bestAsk = state.bestBid + config.tickSize;
-  }
+  setQuote(state, spreadTicks);
 }
 
 // ============================================================
@@ -634,9 +621,9 @@ static Side chooseSide(double orderFlow, std::mt19937_64 &rng,
 // ...
 // ============================================================
 
-static double generatePassivePrice(const InstrumentConfig &config,
-                                   const InstrumentState &state, Side side,
-                                   std::mt19937_64 &rng) {
+static std::int64_t generatePassiveSlot(const InstrumentConfig &config,
+                                         const InstrumentState &state, Side side,
+                                         std::mt19937_64 &rng) {
 
   std::uniform_int_distribution<int> depthDistribution(
       1, static_cast<int>(config.depthLevels));
@@ -660,43 +647,20 @@ static double generatePassivePrice(const InstrumentConfig &config,
     distanceTicks *= 1.0 + 0.35 * std::abs(state.orderFlow);
   }
 
-  double price;
-
-  if (side == Side::BUY) {
-
-    price = state.bestBid - distanceTicks * config.tickSize;
-
-  } else {
-
-    price = state.bestAsk + distanceTicks * config.tickSize;
-  }
-
-  return roundToTick(clampPrice(price), config.tickSize);
+  const auto distance = std::llround(distanceTicks);
+  return clampSlot(state, side == Side::BUY ? state.bidSlot - distance
+                                      : state.askSlot + distance);
 }
 
 // ============================================================
 // Generate aggressive limit price
 // ============================================================
 
-static double generateAggressivePrice(
-    const InstrumentConfig &config, const InstrumentState &state, Side side,
-    std::mt19937_64 &rng, std::uniform_real_distribution<double> &probability) {
-
-  double ticks =
-      probability(rng) < 0.85 ? 1.0 : 2.0 + static_cast<double>(rng() % 3);
-
-  double price;
-
-  if (side == Side::BUY) {
-
-    price = state.bestAsk + ticks * config.tickSize;
-
-  } else {
-
-    price = state.bestBid - ticks * config.tickSize;
-  }
-
-  return roundToTick(clampPrice(price), config.tickSize);
+static std::int64_t generateAggressiveSlot(
+    const InstrumentState &state, Side side, std::mt19937_64 &rng,
+    std::uniform_real_distribution<double> &probability) {
+  const std::int64_t ticks = probability(rng) < 0.85 ? 1 : 2 + rng() % 3;
+  return clampSlot(state, side == Side::BUY ? state.askSlot + ticks : state.bidSlot - ticks);
 }
 
 // ============================================================
@@ -807,26 +771,34 @@ static std::string currentTradingDate() {
 }
 
 int main(int argc, char **argv) try {
-  if (argc > 3) {
-    std::cerr << "Usage: " << argv[0] << " [YYYYMMDD] [ltp-directory]\n";
+  if (argc > 4) {
+    std::cerr << "Usage: " << argv[0] << " [YYYYMMDD] [ltp-directory] [tick-sizes]\n";
     return 1;
   }
   const auto tradingDate = argc >= 2 ? std::string(argv[1]) : currentTradingDate();
-  const std::filesystem::path ltpDirectory = argc == 3 ? argv[2] : "data/ltp";
+  const std::filesystem::path ltpDirectory = argc >= 3 ? argv[2] : "data/ltp";
   std::filesystem::create_directories(ltpDirectory);
   MatchingEngine engine(ltpDirectory);
   std::vector<Trade> trades;
   trades.reserve(64);
 
+  const auto tickSizes = argc == 4
+                             ? simx::parseIds<std::uint64_t>(argv[3], 1, MAX_PRICE)
+                             : std::vector<std::uint64_t>(NUM_INSTRUMENTS, 1);
+  if (tickSizes.size() != NUM_INSTRUMENTS) {
+    throw std::invalid_argument("Provide one unsigned tick size per simulated instrument");
+  }
+
   std::vector<Instrument> activeInstruments;
   activeInstruments.reserve(INSTRUMENTS.size());
-  for (const auto &config : INSTRUMENTS) {
-    activeInstruments.push_back(config.id);
+  for (std::size_t i = 0; i < INSTRUMENTS.size(); ++i) {
+    const auto instrument = INSTRUMENTS[i].id;
+    engine.setTickSize(instrument, tickSizes[i]);
+    activeInstruments.push_back(instrument);
   }
   engine.warmUp(activeInstruments, EXPECTED_LIVE_ORDERS);
 
   MarketStats stats;
-
   std::array<InstrumentState, NUM_INSTRUMENTS> states{};
 
   // ----------------------------------------------------------
@@ -837,19 +809,14 @@ int main(int argc, char **argv) try {
 
     const auto &config = INSTRUMENTS[i];
 
-    const double openingPrice = static_cast<double>(engine.lastTradedPrice(config.id));
-    states[i].openingPrice = openingPrice;
-    states[i].fairPrice = openingPrice;
-
-    states[i].midPrice = openingPrice;
-
-    states[i].bestBid = roundToTick(
-        openingPrice - 0.5 * config.spreadTicks * config.tickSize,
-        config.tickSize);
-
-    states[i].bestAsk = roundToTick(
-        openingPrice + 0.5 * config.spreadTicks * config.tickSize,
-        config.tickSize);
+    auto &state = states[i];
+    state.tickSize = tickSizes[i];
+    state.maxSlot = static_cast<std::int64_t>(MAX_PRICE / state.tickSize);
+    // A grid with a single positive slot uses zero for the other side of a quote.
+    state.minSlot = std::min(std::int64_t{1}, state.maxSlot - 1);
+    state.openingSlot = static_cast<std::int64_t>(engine.lastTradedPrice(config.id) / state.tickSize);
+    state.fairSlot = clampSlot(state, state.openingSlot);
+    setQuote(state, config.spreadTicks);
 
     states[i].orderFlow = 0.0;
 
@@ -1097,22 +1064,11 @@ int main(int argc, char **argv) try {
         // to current fair value.
         // ----------------------------------------------------
 
-        double distanceTicks =
-            1.0 + static_cast<double>(
-                      rng() % std::max(uint32_t(1), config.depthLevels / 2));
-
-        double newPrice;
-
-        if (metadata->side == Side::BUY) {
-
-          newPrice = state.bestBid - distanceTicks * config.tickSize;
-
-        } else {
-
-          newPrice = state.bestAsk + distanceTicks * config.tickSize;
-        }
-
-        newPrice = roundToTick(clampPrice(newPrice), config.tickSize);
+        const std::int64_t distanceTicks =
+            1 + rng() % std::max(std::uint32_t{1}, config.depthLevels / 2);
+        const auto newSlot = clampSlot(state, metadata->side == Side::BUY
+                                             ? state.bidSlot - distanceTicks
+                                             : state.askSlot + distanceTicks);
 
         uint64_t newQuantity = generateQuantity(
             config, state.volatilityMultiplier, quantityDistribution, rng);
@@ -1121,7 +1077,7 @@ int main(int argc, char **argv) try {
 
         const auto response = engine.modify(
             instrumentId, selectedId,
-            static_cast<uint64_t>(std::llround(newPrice)), newQuantity, trades);
+            static_cast<uint64_t>(newSlot) * state.tickSize, newQuantity, trades);
 
         auto end = std::chrono::steady_clock::now();
 
@@ -1209,28 +1165,25 @@ int main(int argc, char **argv) try {
     uint64_t quantity = generateQuantity(config, state.volatilityMultiplier,
                                          quantityDistribution, rng);
 
-    double price;
+    std::int64_t slot;
 
     if (aggressive) {
 
-      price = generateAggressivePrice(config, state, side, rng, probability);
+      slot = generateAggressiveSlot(state, side, rng, probability);
 
       stats.aggressiveLimits++;
 
     } else {
 
-      price = generatePassivePrice(config, state, side, rng);
+      slot = generatePassiveSlot(config, state, side, rng);
 
       stats.passiveLimits++;
     }
 
-    uint64_t encodedPrice =
-        static_cast<uint64_t>(std::llround(clampPrice(price)));
-
     uint64_t orderId = nextOrderId++;
 
-    Order *order = new Order(orderId, side, OrderType::LIMIT, encodedPrice,
-                             quantity, event);
+    const auto price = static_cast<uint64_t>(slot) * state.tickSize;
+    Order *order = new Order(orderId, side, OrderType::LIMIT, price, quantity, event);
 
     auto start = std::chrono::steady_clock::now();
 
@@ -1371,11 +1324,11 @@ int main(int argc, char **argv) try {
     const auto &state = states[i];
 
     std::cout << config.name << " (ID " << config.id << ")"
-              << " | Open " << state.openingPrice
+              << " | Open " << state.openingSlot * state.tickSize
               << " | LTP " << engine.lastTradedPrice(config.id)
-              << " | Fair " << std::fixed << std::setprecision(2)
-              << state.fairPrice << " | Bid " << state.bestBid << " | Ask "
-              << state.bestAsk << " | Events " << state.events << " | Orders "
+              << " | Fair " << state.fairSlot * state.tickSize
+              << " | Bid " << state.bidSlot * state.tickSize << " | Ask "
+              << state.askSlot * state.tickSize << " | Events " << state.events << " | Orders "
               << stats.ordersByInstrument[i] << " | Resting "
               << trackers[i].size() << "\n";
   }

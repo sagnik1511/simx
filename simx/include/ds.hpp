@@ -8,8 +8,10 @@
 #include <memory>
 #include <memory_resource>
 #include <set>
+#include <vector>
 
 constexpr size_t MAX_PRICE_RANGE = 50000;
+constexpr std::uint64_t MAX_PRICE = 2 * MAX_PRICE_RANGE;
 
 enum class Side { BUY = 0, SELL = 1 };
 
@@ -69,12 +71,15 @@ struct Trade {
 };
 
 struct OrderBook {
-  explicit OrderBook(std::pmr::memory_resource *resource)
-      : buyPrices(resource), sellPrices(resource) {}
+  OrderBook(std::pmr::memory_resource *resource, std::uint64_t step)
+      : tickSize(step), buySide(MAX_PRICE / step + 1), sellSide(buySide.size()),
+        buyPrices(resource), sellPrices(resource) {}
 
-  std::array<PriceLevelPtr, MAX_PRICE_RANGE * 2 + 1> buySide{};
-  std::array<PriceLevelPtr, MAX_PRICE_RANGE * 2 + 1> sellSide{};
+  const std::uint64_t tickSize;
+  std::vector<PriceLevelPtr> buySide;
+  std::vector<PriceLevelPtr> sellSide;
 
+  // Active sets contain compact slot indices, ordered by the underlying price.
   std::pmr::set<uint64_t> buyPrices;
   std::pmr::set<uint64_t> sellPrices;
 };

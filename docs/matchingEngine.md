@@ -136,10 +136,10 @@ The current design uses:
 
 | Component | Data structure | Purpose |
 |---|---|---|
-| Buy price levels | `std::array` | Direct price indexing |
-| Sell price levels | `std::array` | Direct price indexing |
-| Active buy prices | `std::pmr::set<uint64_t>` | Best bid / active prices |
-| Active sell prices | `std::pmr::set<uint64_t>` | Best ask / active prices |
+| Buy price levels | `std::vector<PriceLevelPtr>` | Direct lookup by compact slot |
+| Sell price levels | `std::vector<PriceLevelPtr>` | Direct lookup by compact slot |
+| Active buy slots | `std::pmr::set<uint64_t>` | Highest active bid slot |
+| Active sell slots | `std::pmr::set<uint64_t>` | Lowest active ask slot |
 | Orders at a price | `std::pmr::list<Order *>` | FIFO + direct erase |
 | Order lookup | `std::pmr::unordered_map` | Direct order lookup |
 | Order location | `std::pmr::list<Order *>::iterator` | Direct removal |
@@ -148,40 +148,23 @@ The current design uses:
 
 ## 4. Price Representation
 
-Prices are represented using:
+Wire prices, trades, and last traded prices are unsigned integers in
+the 0–100,000 range. Each instrument has a positive integer
+`tick_size`. A limit New or Replace must be a multiple of that
+step. The book allocates `floor(100,000 / tick_size) + 1` slots
+per side and indexes a level by `wire_price / tick_size`.
+The active price sets track those same slot indices.
 
-```cpp
-uint64_t
-```
+For a five-unit grid and a price multiplier of `"0.01"`:
 
-rather than floating-point values.
+| Wire price | Book slot | Display price |
+| ---: | ---: | ---: |
+| 500 | 100 | 5.00 |
+| 501 | Rejected | 5.01 |
+| 505 | 101 | 5.05 |
 
-This allows prices to be scaled into integer units.
-
-For example, a decimal market price can be converted into an integer representation using an appropriate scale.
-
-The current price-level range is:
-
-```cpp
-constexpr uint8_t MAX_PRICE_RANGE = 50000;
-```
-
-The price-level arrays therefore have:
-
-```cpp
-MAX_PRICE_RANGE * 2 + 1
-```
-
-entries.
-
-The price index is calculated relative to the configured `startPrice`:
-
-```cpp
-uint64_t priceIndex =
-    price - startPrice + MAX_PRICE_RANGE;
-```
-
-The bounded range allows the engine to access a price level directly instead of searching for it.
+That grid has 20,001 slots per side. A one-unit grid has 100,001.
+The multiplier is reference data used by clients for display.
 
 ---
 
@@ -310,16 +293,15 @@ When an order becomes resting liquidity, it is inserted into the relevant price 
 Example:
 
 ```cpp
-PriceLevel *priceLevel =
-    orderBooks[symbol]->buySide[priceIndex];
+auto slot = order->price / book.tickSize;
+PriceLevel *priceLevel = book.buySide[slot].get();
 
 auto position =
     priceLevel->orders.insert(
         priceLevel->orders.end(),
         order);
 
-orderBooks[symbol]->buyPrices.insert(
-    order->price);
+book.buyPrices.insert(slot);
 
 orderIdx[order->orderId] = {
     position
@@ -375,7 +357,7 @@ return PriceLevel to pool
     ↓
 array[index] = nullptr
     ↓
-remove price from buyPrices/sellPrices
+remove slot from buyPrices/sellPrices
 ```
 
 ---
@@ -420,14 +402,14 @@ For a BUY, the relevant opposing price is the best ask.
 
 For a SELL, the relevant opposing price is the best bid.
 
-The active price sets are used to identify the best available price:
+The active sets identify the best available slot. Multiply by the integer step to get the wire price:
 
 ```cpp
 // Best bid
-*buyPrices.rbegin()
+*buyPrices.rbegin() * tickSize
 
 // Best ask
-*sellPrices.begin()
+*sellPrices.begin() * tickSize
 ```
 
 The price level itself is then accessed through the price array.
@@ -488,13 +470,13 @@ PriceLevel
 The corresponding active price is also removed:
 
 ```cpp
-buyPrices.erase(price);
+buyPrices.erase(slot);
 ```
 
 or:
 
 ```cpp
-sellPrices.erase(price);
+sellPrices.erase(slot);
 ```
 
 This ensures the active-price sets contain only prices with liquidity.
@@ -516,14 +498,14 @@ Best bid:
 
 ```cpp
 uint64_t bestBid =
-    *buyPrices.rbegin();
+    *buyPrices.rbegin() * tickSize;
 ```
 
 Best ask:
 
 ```cpp
 uint64_t bestAsk =
-    *sellPrices.begin();
+    *sellPrices.begin() * tickSize;
 ```
 
 The important invariant is:
@@ -878,6 +860,20 @@ SIM3 evaluates the engine across eight independent order books.
 # 21.2 Market Simulation — SIM4
 
 SIM4 provides a more complex eight-instrument workload with substantial resting liquidity.
+SIM4 moves and quotes in whole slots of each simulated instrument's price
+grid. Random shocks still come from the floating-point market model. A
+fixed-point remainder carries sub-tick movement forward. At order entry,
+the simulator multiplies the slot by the instrument's unsigned tick size
+to get the wire price.
+
+The optional third positional argument accepts eight comma-separated
+unsigned wire steps in ALPHA through THETA order. Omit it for one-unit
+steps. For example:
+
+```sh
+make sims/sim4
+./bin/sims/sim4 20261213 /tmp/simx-grid-ltp 5,1,1,1,1,1,1,1
+```
 
 | Metric | Result |
 | --- |---:|
@@ -956,9 +952,9 @@ The current design is:
 ```text
 Price lookup
     ↓
-std::array
+std::vector indexed by compact slot
 
-Active prices
+Active slots
     ↓
 std::pmr::set
 

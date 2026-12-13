@@ -52,8 +52,10 @@ the matching worker and distributor together for the updated public SHM ABI.
 ## Wire format
 
 Every frame begins with a one-byte type. The type determines the complete
-wire length. Integers are unsigned and big-endian. Times are Unix epoch
-nanoseconds. Snapshot Quote uses the last quote's timestamp, or zero for
+wire length. Integers are unsigned and big-endian. Prices use
+[unscaled wire units](api-rest.md#authentication-and-formats). Clients
+multiply them by the contract's `price_multiplier` for display.
+Times are Unix epoch nanoseconds. Snapshot Quote uses the last quote's timestamp, or zero for
 an instrument that has never quoted.
 
 | Type | Frame bytes | Remaining fields in order |

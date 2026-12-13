@@ -23,7 +23,8 @@ CASE WHEN s.closed_ns IS NOT NULL THEN 'closed'
      ELSE 'unavailable' END AS session_state
 """
 CONTRACT_ROWS = f"""
-SELECT c.symbol, c.instrument_id, c.partition_id, c.opening_ltp, p.order_port,
+SELECT c.symbol, c.instrument_id, c.partition_id, c.opening_ltp, c.tick_size_units AS tick_size,
+       c.price_multiplier, p.order_port,
        p.feed_port, {SESSION_STATE}
 FROM contracts c
 JOIN partitions p USING (trading_date, partition_id)
@@ -105,6 +106,8 @@ def create_app(config_path: Path | None = None, bin_dir: Path | None = None) -> 
                     "partition": routing,
                     "trading_date": day.strftime("%Y%m%d"),
                     "session_state": row["session_state"],
+                    "tick_size": row["tick_size"],
+                    "price_multiplier": row["price_multiplier"],
                     "ltp": stats.get("ltp", row["opening_ltp"]) if opened else None,
                     "traded_quantity": stats.get("traded_quantity", 0) if opened else None,
                     "ttv": stats.get("ttv", 0) if opened else None,

@@ -16,6 +16,259 @@ the baseline, using unrounded trial data where available. Lower latency and
 allocation counts are improvements, as is higher throughput. Unchanged values,
 single-configuration measurements, and profile sample shares are uncolored.
 
+## Private fill delivery
+
+Trade execution now produces one private fill for each side before the
+matching worker queues the command result. Fill messages carry the unsigned
+raw execution price and use a 52-byte TCP frame or the 64-byte tagged SHM
+private event record. The order gateway batches queued private bytes by
+connection. Trade publication to the public feed still runs before the
+private ring drain.
+
+On December 13, 2026, two alternating before/after pairs used the same
+working-tree baseline based on `ed8d112`, Apple M2 and loopback, Apple
+Clang 21 with C++17 `-O2`, and PostgreSQL 16.9. Each pair used 34 ALPHA,
+33 BETA, and 33 GAMMA senders, raw tick steps 5, 2, and 10, and 2,200
+measured orders per client. The candidate drives both sides of private
+delivery and checks the exact raw price. The PostgreSQL and ingester
+interruptions, history observers, book setup, and measurement boundaries
+were identical. The REST contract rename was verified separately. Each run verified 220,000 measured private results, public
+trades and quotes, and REST fills, then checked exact replay across nine
+PostgreSQL tables.
+
+| Metric | Before median | After median | Before range | After range |
+| --- | ---: | ---: | ---: | ---: |
+| Throughput (orders/s) | 9,247 | <span class="perf-result perf-loss">7,956 <small>↓ 14.0%</small></span> | 9,165–9,328 | 7,950–7,962 |
+| Reply p99 (ms) | 20.75 | <span class="perf-result perf-slight-loss">21.84 <small>↑ 5.2%</small></span> | 18.23–23.28 | 20.63–23.05 |
+| Fill → REST p99 (s) | 7.81 | <span class="perf-result perf-slight-gain">7.77 <small>↓ 0.5%</small></span> | 7.56–8.05 | 7.48–8.05 |
+| REST catch-up after last reply (s) | 4.83 | <span class="perf-result perf-gain">3.31 <small>↓ 31.3%</small></span> | 3.99–5.67 | 2.97–3.66 |
+| Replay (s) | 5.20 | <span class="perf-result perf-slight-gain">5.18 <small>↓ 0.4%</small></span> | 4.82–5.58 | 4.66–5.70 |
+
+Catch-up starts at the last private result. Candidate trading ran at a
+different rate, so the outage and ingestion loads differed over time.
+The catch-up figures include that change in load.
+
+The private sweep benchmark used the same two TCP clients and matching
+worker with one lot at each successive raw price. The clock starts just
+before sending the market order and stops after reading its complete
+private stream through the result. The candidate also drains and verifies
+every maker fill on the other TCP connection. Book setup and taker frame
+validation are outside the measured interval. Public distribution and
+history are outside this fixture. Each build ran three trials with 128
+shallow sweeps and eight deep sweeps per trial. Deep sweeps report maxima
+per trial given the sample count. A deep candidate sweep delivers 8,192
+private fill frames across the two connections before the next command.
+
+| Metric | Before median | After median | Before range | After range |
+| --- | ---: | ---: | ---: | ---: |
+| 16-fill sweep p50 (µs) | 137.5 | <span class="perf-result perf-slight-loss">143.2 <small>↑ 4.2%</small></span> | 135.0–158.3 | 142.0–143.9 |
+| 16-fill sweep p99 (µs) | 275.8 | <span class="perf-result perf-slight-gain">207.9 <small>↓ 24.6%</small></span> | 172.3–366.8 | 183.2–217.0 |
+| 4,096-fill sweep p50 (µs) | 504.8 | <span class="perf-result perf-loss">13,063.8 <small>↑ 2488.0%</small></span> | 433.3–576.8 | 12,247.9–13,231.4 |
+| 4,096-fill sweep trial maximum (µs) | 797.3 | <span class="perf-result perf-loss">13,372.7 <small>↑ 1577.2%</small></span> | 474.2–890.6 | 13,054.6–13,783.6 |
+
+Run the matching and gateway build for each version. Use the same driver
+for both binaries, passing `--with-fills` for the candidate.
+
+```sh
+make partition-services benchmarks/full_partition
+python3 -B benchmarks/private_sweep.py bin --with-fills
+```
+
+The raw results and configured 100-client runner are in
+`data/benchmarks/private-fills-20261213/`. The archived first baseline
+run was a smoke check and is outside the paired summary.
+
+## Batching private fill delivery
+
+The initial 4,096-fill result was dominated by delivery. The matcher
+built the fills in about 0.30 ms. The order gateway sent 426,038 bytes in
+257 TCP sends, which took about 7.09 ms in the instrumented run. The
+gateway drained at most 64 records before returning to socket polling.
+While it drained those batches, the matcher waited for space in the
+1,024-slot SHM ring. No send returned `EAGAIN` during those sweeps.
+The matcher and gateway intervals overlap.
+
+On a sweep with at least 64 private events, the matching worker now
+publishes the available prefix with one SHM cursor update. The gateway
+takes up to 256 records in one drain when at least 64 are ready. It
+continues to route and flush individual replies when the ring holds a
+shorter queue. Both sides keep their raw prices, FIFO order and session
+routing, and the command result follows its fills.
+
+### Delivery profile
+
+Median across six instrumented deep sweeps per build. The two sockets
+received all 8,192 private fills and the taker's result on every sweep.
+
+| Instrumented 4,096-fill sweep | Before | After |
+| --- | ---: | ---: |
+| Matching worker execution (ms) | 0.30 | 0.31 |
+| Post-execution through private SHM publication (ms) | 8.37 | 2.19 |
+| Full-ring retries | 20,315 | 4,761 |
+| TCP send calls | 257 | 65 |
+| TCP send wall time (ms) | 7.09 | 1.73 |
+| Gateway socket polls | 150 | 54 |
+
+In the instrumented 100-client baseline, the gateway made a median of
+**1.49 TCP sends per order result** over reporting windows of
+at least 8,192 results per partition. Filling clients and passive
+counterparties use separate sockets. The additional socket work helps
+explain the original throughput drop when per-side fills were enabled.
+
+### Matched sweep results
+
+Three alternating pairs ran on the same Apple M2 with Apple Clang 21,
+C++17 `-O2`, and loopback TCP. Each trial timed 128 sweeps at 16 fills and
+eight at 4,096 fills. Both builds delivered raw private fills to both
+sides. The timer starts at taker submission and stops when its private
+stream is read through the final result. Validation and book setup are
+outside that interval.
+
+| Metric | Before median | After median | Before range | After range |
+| --- | ---: | ---: | ---: | ---: |
+| 16-fill sweep p50 (µs) | 147.0 | <span class="perf-result perf-slight-gain">145.5 <small>↓ 1.0%</small></span> | 146.7–163.7 | 144.4–149.0 |
+| 16-fill sweep p99 (µs) | 200.1 | <span class="perf-result perf-slight-gain">195.8 <small>↓ 2.2%</small></span> | 170.8–276.4 | 194.2–251.6 |
+| 4,096-fill sweep p50 (µs) | 13,852.1 | <span class="perf-result perf-gain">5,661.5 <small>↓ 59.1%</small></span> | 13,753.2–15,939.5 | 5,602.2–5,900.8 |
+| 4,096-fill sweep trial max (µs) | 24,875.4 | <span class="perf-result perf-gain">6,047.3 <small>↓ 75.7%</small></span> | 18,237.2–36,805.2 | 5,965.1–6,621.0 |
+
+### Matched 100-client results
+
+Two alternating pairs used the same default gateway, 34 ALPHA clients,
+33 BETA clients, and 33 GAMMA clients with raw steps 5, 2, and 10.
+The workload ran 2,200 measured orders per client with the original
+PostgreSQL and ingester outages. Every run verified 220,000 private
+results, both sides of the private fills, public trades and quotes,
+REST fill visibility, and exact replay across nine PostgreSQL tables.
+
+| Metric | Before median | After median | Before range | After range |
+| --- | ---: | ---: | ---: | ---: |
+| Throughput (orders/s) | 7,748 | <span class="perf-result perf-slight-loss">7,515 <small>↓ 3.0%</small></span> | 7,597–7,898 | 7,295–7,735 |
+| Order-to-result p99 (ms) | 27.49 | <span class="perf-result perf-slight-loss">32.91 <small>↑ 19.7%</small></span> | 17.97–37.01 | 32.37–33.46 |
+| Fill → REST p99 (s) | 8.01 | <span class="perf-result perf-slight-gain">7.89 <small>↓ 1.5%</small></span> | 7.08–8.94 | 5.93–9.85 |
+| REST catch-up after last result (s) | 3.05 | <span class="perf-result perf-slight-gain">2.99 <small>↓ 2.0%</small></span> | 0.11–5.98 | 1.75–4.22 |
+| Replay (s) | 4.94 | <span class="perf-result perf-slight-gain">4.79 <small>↓ 3.1%</small></span> | 4.77–5.12 | 4.70–4.88 |
+
+The earlier throughput loss remains open after these 100-client runs.
+Reply p99 rose at the median, with overlapping trial ranges. The large
+sweep gain held across all three pairs.
+
+Applying batch reads at every queue depth reduced the deep sweep p50
+from 12.78 to 5.60 ms. Throughput in its two 100-client runs was 7,294
+and 7,711 orders/s against 7,488 and 9,406 orders/s for the baseline.
+A second experiment added a passive-fill coalescing window. It reached
+8,597 and 7,890 orders/s, with reply p99 of 22.28 and 60.46 ms, against
+matched baselines of 8,243 and 7,725 orders/s and reply p99 near 19.5 ms.
+The retained implementation gates batching on burst size and keeps the
+immediate flush policy.
+
+Use `make partition-services benchmarks/full_partition` for each
+checkout and `python3 -B benchmarks/private_sweep.py bin --with-fills`
+for the sweep. Raw trials, the configured 100-client runner, and
+diagnostic instrumentation are in
+`data/benchmarks/private-fill-batching-20261213/`.
+
+## Command wake-ups for idle matching workers
+
+The 100-client fault workload runs the exchange, load drivers, PostgreSQL,
+ingestion, and REST on the same host. In a separate baseline sample, 2,027
+of 3,973 matching-thread stacks were in the kernel yield path and 1,712
+were in control-socket polling. The order gateway had about 73% of
+its sampled stacks in `poll`. Stack samples include blocked time.
+
+The single-loop gateway and matching worker now use the existing Unix
+control socket to signal a queued command when the worker is idle. The
+worker arms the notification and rechecks SHM before waiting. An active
+worker continues to drain commands directly from the ring. Direct SHM
+producers and the sharded gateway retain their polling behavior. The
+command ring is ABI version 5. TCP and private fill records retain their
+formats, including the unsigned raw execution price.
+
+In the separate profiling runs, median matching-worker CPU snapshots
+were **30.1% before** and **5.4% after**, where 100%
+represents one core for one process. Kernel yield stacks in the sampled
+matching process went from 2,027 to 0. The
+profiling runs are separate from the matched timing results. Gateway
+samples remained concentrated in socket calls. Its collapsed top-of-stack
+counts were 2,989 polls, 748 sends and 334 receives before, and 1,906 polls,
+1,477 sends and 663 receives after. This includes the added command wake
+sends.
+
+### Matched 100-client results
+
+Two alternating pairs ran on one Apple M2 with loopback TCP, Apple Clang
+21 with C++17 `-O2`, and PostgreSQL 16.9. Each run used 34 ALPHA, 33 BETA,
+and 33 GAMMA clients, raw tick steps 5, 2, and 10, and 2,200 measured
+orders per client. Both builds delivered raw private fills and verified
+220,000 private results, both sides of every measured fill, all public
+trades and quotes, REST visibility, and exact replay across nine
+PostgreSQL tables. Both used the same database and ingester outages.
+
+| Metric | Before median | After median | Before range | After range |
+| --- | ---: | ---: | ---: | ---: |
+| Throughput (orders/s) | 7,620 | <span class="perf-result perf-slight-gain">7,658 <small>↑ 0.5%</small></span> | 7,610–7,630 | 7,622–7,695 |
+| Order-to-result p99 (ms) | 35.86 | <span class="perf-result perf-slight-gain">25.11 <small>↓ 30.0%</small></span> | 21.20–50.52 | 17.85–32.36 |
+| Fill to REST p99 (s) | 10.85 | <span class="perf-result perf-slight-gain">6.81 <small>↓ 37.2%</small></span> | 7.13–14.57 | 6.30–7.33 |
+| Catch-up after last result (s) | 4.98 | <span class="perf-result perf-slight-gain">2.34 <small>↓ 53.1%</small></span> | 2.21–7.75 | 0.07–4.61 |
+| Replay (s) | 4.90 | <span class="perf-result perf-slight-loss">5.02 <small>↑ 2.5%</small></span> | 4.79–5.01 | 4.68–5.37 |
+
+### Matched private sweeps
+
+Three alternating pairs used the same two TCP clients and standalone
+matching worker. Each trial included 128 sweeps at 16 fills and eight at
+4,096 fills. Both builds delivered every fill with the raw price and
+quantity to both sides through the existing burst batching path.
+
+| Metric | Before median | After median | Before range | After range |
+| --- | ---: | ---: | ---: | ---: |
+| 16-fill p50 (µs) | 145.46 | <span class="perf-result perf-slight-gain">145.33 <small>↓ 0.1%</small></span> | 144.92–149.83 | 143.75–146.50 |
+| 16-fill p99 (µs) | 172.17 | <span class="perf-result perf-slight-gain">171.25 <small>↓ 0.5%</small></span> | 161.08–371.12 | 162.25–203.50 |
+| 4,096-fill p50 (ms) | 5.59 | <span class="perf-result perf-slight-loss">5.67 <small>↑ 1.3%</small></span> | 5.55–5.64 | 5.67–5.75 |
+| 4,096-fill trial max (ms) | 5.91 | <span class="perf-result perf-slight-loss">5.93 <small>↑ 0.3%</small></span> | 5.83–5.94 | 5.91–6.17 |
+
+Command wake-ups improved median reply p99 in these pairs. The ranges
+overlap, and the faster median throughput was less than one percent above
+the control. The earlier throughput loss remains open.
+
+Reply-side notifications were tested separately. That variant measured
+7,693 orders/s and 28.04 ms reply p99, against 7,821 orders/s and 17.81 ms
+for its paired controls. One matched macOS persistent-readiness trial moved throughput from
+7,806 to 7,841 orders/s and reply p99 from 18.24 to 54.74 ms. The
+retained build uses the existing socket poller and command wake-ups.
+
+Raw trials, build and integration logs, sample stacks, and the configured
+100-client driver are in `data/benchmarks/order-wake-20261213/`.
+
+## Compact price grids
+
+The engine allocates one level slot per legal wire price. On a five-unit
+grid the 0–100,000 range uses 20,001 slots per side, down from 100,001.
+The active-price sets store slot indices, and trades and quotes still
+report unsigned wire prices. The display multiplier stays in reference
+data. New limit and Replace requests are validated before they can
+touch the relevant book level.
+
+The December 13, 2026 comparison used six paired `engine_battle` runs
+on the same host with 500,000 mixed requests per run. Both builds used
+unit-step books and verified identical commands and fills in each pair.
+The compact-grid memory reduction applies when the configured step
+exceeds one. These timing results measure the unit-step control.
+
+| Metric | Before median | After median | Before range | After range |
+| --- | ---: | ---: | ---: | ---: |
+| Mixed throughput (M commands/s) | 6.43 | <span class="perf-result perf-slight-gain">6.69 <small>↑ 3.9%</small></span> | 6.17–6.53 | 6.21–6.95 |
+| Limit p99 (ns) | 333.5 | 333 | 333–375 | 292–333 |
+| Market p99 (ns) | 375 | <span class="perf-result perf-slight-gain">354.5 <small>↓ 5.5%</small></span> | 375 | 333–375 |
+| Cancel p99 (ns) | 167 | <span class="perf-result perf-slight-loss">187.5 <small>↑ 12.3%</small></span> | 167–208 | 167–208 |
+| Replace p99 (ns) | 333 | 333 | 333–334 | 292–333 |
+| 4,096-fill sweep p50 (µs) | 326.1 | <span class="perf-result perf-slight-loss">350.1 <small>↑ 7.4%</small></span> | 293.9–390.5 | 269.3–469.2 |
+
+Cancel and sweep ranges overlap. Engine and gateway tests separately
+verified valid coarse-grid orders, off-grid rejection without losing
+a replaced order, and the reduced number of slots. The paired results
+are stored in `data/benchmarks/compact-price-grid-20261213/`. Run
+`make benchmarks/engine_battle` and use seeds 42, 1729, and 8675309
+with 500,000 mixed commands for each build.
+
 ## Direct realtime clock in matching
 
 On December 13, 2026, samples inside a 4,096-fill sweep attributed 81% of

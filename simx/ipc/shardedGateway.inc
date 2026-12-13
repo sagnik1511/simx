@@ -30,7 +30,7 @@ void sequenceOrders(int control, int responseControl, OrderChannel &orders,
                  {shards[1].controls[0].get(), POLLIN, 0}};
   auto nextControlCheck = Clock::time_point::min();
   std::array<std::optional<OrderCommand>, 2> heads;
-  std::optional<OrderResult> pendingReply;
+  std::optional<OrderEvent> pendingReply;
   std::uint64_t sequence = 0;
   unsigned idleSpins = 0;
   unsigned controlChecks = 63;
@@ -50,7 +50,7 @@ void sequenceOrders(int control, int responseControl, OrderChannel &orders,
     bool worked = false;
     for (std::size_t count = 0; count < 16; ++count) {
       if (!pendingReply) {
-        OrderResult reply;
+        OrderEvent reply;
         if (!responses.tryReceive(reply)) {
           break;
         }

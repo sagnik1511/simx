@@ -24,8 +24,24 @@ or the [SHM command ring](api-colo.md#native-order-and-result-records).
 Set `SIMX_TOKEN` to your own hexadecimal participant token for the
 authenticated shell examples.
 
-Prices use integer ticks. Traded value is the sum of execution price
-in ticks times executed quantity.
+Orders, trade prices, and quotes use unsigned integer price units.
+Field names such as `price_ticks` are retained. Each live or historical
+contract returns these fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `price_multiplier` | Decimal string | Display value of one price unit. Multiply wire prices by this value. |
+| `tick_size` | Positive integer | Smallest price increment in unsigned wire units. |
+
+With `price_multiplier: "0.01"` and `tick_size: 5`, the display step
+is `0.05`. A price of `505` displays as `5.05`.
+A limit New or Replace at `501` is off-grid. Clients use exact decimal arithmetic
+to convert a user-entered price before submitting an unsigned integer. Traded value
+(`ttv`) is the sum of wire price times executed quantity. Multiply it by
+`price_multiplier` to get displayed traded value.
+
+The endpoint responses below illustrate a unit-step contract. Its
+`price_multiplier` is `"0.05"`, so its displayed tick size is also `"0.05"`.
 Unix epoch timestamps are nanoseconds. Use a lossless JSON parser for
 timestamps and other integers that may exceed the safe integer range in
 your client language. Current endpoints use `YYYYMMDD` in responses.
@@ -99,6 +115,8 @@ curl -sS "http://127.0.0.1:8000/v1/contracts"
     },
     "trading_date": "20261213",
     "session_state": "open",
+    "tick_size": 1,
+    "price_multiplier": "0.05",
     "ltp": 101,
     "traded_quantity": 2,
     "ttv": 202,
@@ -136,6 +154,8 @@ curl -sS "http://127.0.0.1:8000/v1/contracts/ALPHA"
   },
   "trading_date": "20261213",
   "session_state": "open",
+  "tick_size": 1,
+  "price_multiplier": "0.05",
   "ltp": 101,
   "traded_quantity": 2,
   "ttv": 202,
@@ -247,7 +267,9 @@ curl -sS "http://127.0.0.1:8000/v1/history/contracts?trading_date=2026-12-13"
     "partition_id": 3,
     "instrument_id": 0,
     "symbol": "ALPHA",
-    "opening_ltp": 0
+    "opening_ltp": 0,
+    "tick_size": 1,
+    "price_multiplier": "0.05"
   }
 ]
 ```
@@ -273,6 +295,8 @@ curl -sS "http://127.0.0.1:8000/v1/history/contracts/ALPHA?trading_date=2026-12-
   "instrument_id": 0,
   "symbol": "ALPHA",
   "opening_ltp": 0,
+  "tick_size": 1,
+  "price_multiplier": "0.05",
   "ltp": 101,
   "traded_quantity": 2,
   "ttv": 202,

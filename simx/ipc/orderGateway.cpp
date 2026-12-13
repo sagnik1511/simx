@@ -125,9 +125,22 @@ std::uint32_t authenticate(const std::uint8_t *frame,
   return difference == 0 ? participant : 0;
 }
 
-OrderResultFrame encodeResult(const OrderResult &result) noexcept {
+OrderResultFrame encodeEvent(const OrderEvent &event) noexcept {
   OrderResultFrame frame{};
-  frame[0] = orderResultType;
+  frame[0] = static_cast<std::uint8_t>(event.type);
+  if (event.type == PrivateEventType::Fill) {
+    const auto &fill = event.fill;
+    frame[1] = static_cast<std::uint8_t>(event.side);
+    writeBigEndian(frame, 2, 2, event.instrumentId);
+    writeBigEndian(frame, 4, 8, fill.tradeId);
+    writeBigEndian(frame, 12, 8, fill.orderId);
+    writeBigEndian(frame, 20, 8, fill.priceUnits);
+    writeBigEndian(frame, 28, 8, fill.quantity);
+    writeBigEndian(frame, 36, 8, fill.ingressSequence);
+    writeBigEndian(frame, 44, 8, fill.eventNs);
+    return frame;
+  }
+  const auto result = event.asResult();
   frame[1] = static_cast<std::uint8_t>(result.action);
   frame[2] = static_cast<std::uint8_t>(result.status);
   frame[3] = static_cast<std::uint8_t>(result.rejectReason);
@@ -142,11 +155,11 @@ OrderResultFrame encodeResult(const OrderResult &result) noexcept {
 }
 
 struct ReplyQueue {
-  static constexpr std::size_t capacity = 32;
-  std::array<OrderResultFrame, capacity> frames{};
+  static constexpr std::size_t maxFrames = 256;
+  static constexpr std::size_t capacity = maxFrames * OrderResultFrame{}.size();
+  std::array<std::uint8_t, capacity> bytes;
   std::size_t head = 0;
   std::size_t size = 0;
-  std::size_t sent = 0;
 };
 
 struct Client {
@@ -199,9 +212,9 @@ struct Client {
   void flushReplies() noexcept {
     auto &queue = *replies;
     while (queue.size != 0) {
-      const auto &frame = queue.frames[queue.head];
-      const auto count = send(socket.get(), frame.data() + queue.sent, frame.size() - queue.sent,
-                              MSG_NOSIGNAL);
+      const auto available = std::min(queue.size, queue.capacity - queue.head);
+      const auto count = send(socket.get(), queue.bytes.data() + queue.head,
+                              available, MSG_NOSIGNAL);
       if (count < 0 && errno == EINTR) {
         continue;
       }
@@ -212,27 +225,38 @@ struct Client {
         closed = true;
         return;
       }
-      queue.sent += static_cast<std::size_t>(count);
-      if (queue.sent == frame.size()) {
-        queue.head = (queue.head + 1) % queue.capacity;
-        --queue.size;
-        queue.sent = 0;
+      const auto sent = static_cast<std::size_t>(count);
+      queue.head = (queue.head + sent) % queue.capacity;
+      queue.size -= sent;
+      if (queue.size == 0) {
+        queue.head = 0;
       }
     }
   }
 
-  void enqueueReply(const OrderResult &result) {
+  void enqueueReply(const OrderEvent &event) {
     if (!replies) {
       replies = std::make_unique<ReplyQueue>();
     }
     auto &queue = *replies;
-    if (queue.size == queue.capacity) {
-      closed = true;
-      return;
+    const auto frame = encodeEvent(event);
+    const auto size = event.type == PrivateEventType::Fill ? orderFillFrameSize
+                                                           : frame.size();
+    if (size > queue.capacity - queue.size) {
+      flushReplies();
+      if (closed || size > queue.capacity - queue.size) {
+        closed = true;
+        return;
+      }
     }
-    queue.frames[(queue.head + queue.size) % queue.capacity] = encodeResult(result);
-    ++queue.size;
-    flushReplies();
+    const auto tail = (queue.head + queue.size) % queue.capacity;
+    const auto contiguous = std::min(size, queue.capacity - tail);
+    std::memcpy(queue.bytes.data() + tail, frame.data(), contiguous);
+    if (contiguous < size) {
+      std::memcpy(queue.bytes.data(), frame.data() + contiguous,
+                  size - contiguous);
+    }
+    queue.size += size;
   }
 
   void receive() {
@@ -494,24 +518,50 @@ void OrderClient::replace(const ClientReplaceOrder &order) {
   sendFrame(encodeOrderFrame(participantId_, order));
 }
 
-OrderResult OrderClient::receive() try {
-  OrderResultFrame frame{};
-  std::size_t received = 0;
-  while (received < frame.size()) {
-    const auto count = recv(socket_, frame.data() + received, frame.size() - received, 0);
-    if (count < 0 && errno == EINTR) {
-      continue;
+OrderEvent OrderClient::receiveEvent() try {
+  const auto readMore = [&] {
+    const auto available = replyEnd_ - replyBegin_;
+    if (available != 0) {
+      std::memmove(replies_.data(), replies_.data() + replyBegin_, available);
     }
+    replyBegin_ = 0;
+    replyEnd_ = available;
+    ssize_t count;
+    do {
+      count = recv(socket_, replies_.data() + available,
+                   replies_.size() - available, 0);
+    } while (count < 0 && errno == EINTR);
     if (count < 0) {
-      socketError("Read TCP order result");
+      socketError("Read TCP private event");
     }
     if (count == 0) {
-      throw std::runtime_error("TCP order session closed before a complete result");
+      throw std::runtime_error(
+          "TCP order session closed before a complete private event");
     }
-    if (received == 0 && frame[0] != orderResultType) {
-      throw std::runtime_error("Unknown TCP order result type");
-    }
-    received += static_cast<std::size_t>(count);
+    replyEnd_ += static_cast<std::size_t>(count);
+  };
+  if (replyEnd_ == replyBegin_) {
+    readMore();
+  }
+  const auto type = replies_[replyBegin_];
+  if (type != orderResultType && type != orderFillType) {
+    throw std::runtime_error("Unknown TCP private event type");
+  }
+  const auto size =
+      type == orderFillType ? orderFillFrameSize : OrderResultFrame{}.size();
+  while (replyEnd_ - replyBegin_ < size) {
+    readMore();
+  }
+  const auto *frame = replies_.data() + replyBegin_;
+  replyBegin_ += size;
+
+  if (type == orderFillType) {
+    return OrderEvent(OrderFill{
+        readBigEndian<8>(frame, 4), readBigEndian<8>(frame, 12),
+        readBigEndian<8>(frame, 20), readBigEndian<8>(frame, 28),
+        readBigEndian<8>(frame, 36), readBigEndian<8>(frame, 44),
+        participantId_, static_cast<std::uint16_t>(readBigEndian<2>(frame, 2)),
+        static_cast<OrderSide>(frame[1]), 0});
   }
 
   OrderResult result{};
@@ -519,14 +569,14 @@ OrderResult OrderClient::receive() try {
   result.action = static_cast<OrderAction>(frame[1]);
   result.status = static_cast<ResponseStatus>(frame[2]);
   result.rejectReason = static_cast<RejectReason>(frame[3]);
-  result.instrumentId = static_cast<std::uint16_t>(readBigEndian<2>(frame.data(), 4));
-  result.requestId = readBigEndian<8>(frame.data(), 6);
-  result.orderId = readBigEndian<8>(frame.data(), 14);
-  result.ingressSequence = readBigEndian<8>(frame.data(), 22);
-  result.filledQuantity = readBigEndian<8>(frame.data(), 30);
-  result.workingQuantity = readBigEndian<8>(frame.data(), 38);
-  result.responseNs = readBigEndian<8>(frame.data(), 46);
-  return result;
+  result.instrumentId = static_cast<std::uint16_t>(readBigEndian<2>(frame, 4));
+  result.requestId = readBigEndian<8>(frame, 6);
+  result.orderId = readBigEndian<8>(frame, 14);
+  result.ingressSequence = readBigEndian<8>(frame, 22);
+  result.filledQuantity = readBigEndian<8>(frame, 30);
+  result.workingQuantity = readBigEndian<8>(frame, 38);
+  result.responseNs = readBigEndian<8>(frame, 46);
+  return OrderEvent(result);
 } catch (...) {
   if (socket_ >= 0) {
     close(std::exchange(socket_, -1));
@@ -713,6 +763,34 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
     return left.participantId < right.participantId;
   });
 
+#ifndef SIMX_SHARDED_ORDER_GATEWAY
+  // Only the integrated gateway has an order-control peer that reads wake
+  // bytes.
+  if (responses) {
+    enableOrderWake(channel);
+  }
+#endif
+  const auto submit = [&](const OrderCommand &command) {
+    if (!channel.trySend(command)) {
+      return false;
+    }
+#ifndef SIMX_SHARDED_ORDER_GATEWAY
+    if (responses && takeOrderWake(channel)) {
+      const char wake = 1;
+      ssize_t sent;
+      do {
+        sent = send(control, &wake, 1, MSG_DONTWAIT | MSG_NOSIGNAL);
+      } while (sent < 0 && errno == EINTR);
+      // A full socket already contains a wake byte. For other errors,
+      // close the failed session through the gateway's normal error path.
+      if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+        socketError("Send matching-worker wake-up");
+      }
+    }
+#endif
+    return true;
+  };
+
   enableNonblocking(listener);
   std::vector<Client> clients;
   clients.reserve(options.maxClients);
@@ -735,23 +813,55 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
   };
 #endif
 
-#ifdef SIMX_SHARDED_ORDER_GATEWAY
+  // The bounded drain leaves a turn for sockets even during a deep sweep.
+  constexpr std::size_t repliesPerTurn = ReplyQueue::maxFrames;
+  std::array<OrderEvent, repliesPerTurn> replyBatch;
   auto drainReplies = [&] {
-    if (responses && outstanding != 0) {
-      OrderResult result;
-      for (std::size_t i = 0; i < commandsPerTurn * 8 && outstanding != 0 &&
-           responses->tryReceive(result); ++i) {
+    if (!responses) {
+      return false;
+    }
+    std::array<Client *, repliesPerTurn> flush;
+    std::size_t count = 0;
+    constexpr std::size_t singleDrainLimit = commandsPerTurn * 8;
+    const auto received = responses->tryReceive(
+        replyBatch.data(), replyBatch.size(), singleDrainLimit);
+    const auto route = [&](const OrderEvent &event) {
+      if (event.type == PrivateEventType::Result) {
         --outstanding;
-        const auto client = std::lower_bound(clients.begin(), clients.end(), result.sessionId,
-            [](const Client &entry, std::uint32_t id) { return entry.sessionId < id; });
-        if (client != clients.end() && client->sessionId == result.sessionId &&
-            client->participantId == result.participantId && !client->closed) {
-          client->enqueueReply(result);
+      }
+      const auto client =
+          std::lower_bound(clients.begin(), clients.end(), event.sessionId,
+                           [](const Client &entry, std::uint32_t id) {
+                             return entry.sessionId < id;
+                           });
+      if (client != clients.end() && client->sessionId == event.sessionId &&
+          client->participantId == event.participantId && !client->closed) {
+        if (!client->hasReplies()) {
+          flush[count++] = &*client;
         }
+        client->enqueueReply(event);
+      }
+    };
+    bool worked = received != 0;
+    if (worked) {
+      for (std::size_t i = 0; i < received; ++i) {
+        route(replyBatch[i]);
+      }
+    } else {
+      OrderEvent event;
+      for (std::size_t i = 0;
+           i < singleDrainLimit && responses->tryReceive(event); ++i) {
+        worked = true;
+        route(event);
       }
     }
+    for (std::size_t i = 0; i < count; ++i) {
+      if (!flush[i]->closed) {
+        flush[i]->flushReplies();
+      }
+    }
+    return worked;
   };
-#endif
   for (;;) {
     const auto now = Clock::now();
     if (now >= clientDeadline) {
@@ -769,20 +879,10 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
     }
 
 #ifdef SIMX_SHARDED_ORDER_GATEWAY
-    drainReplies();
+    const bool drained = drainReplies();
 #else
-    if (responses && outstanding != 0) {
-      OrderResult result;
-      for (std::size_t i = 0; i < commandsPerTurn * 8 && outstanding != 0 &&
-           responses->tryReceive(result); ++i) {
-        --outstanding;
-        const auto client = std::lower_bound(clients.begin(), clients.end(), result.sessionId,
-            [](const Client &entry, std::uint32_t id) { return entry.sessionId < id; });
-        if (client != clients.end() && client->sessionId == result.sessionId &&
-            client->participantId == result.participantId && !client->closed) {
-          client->enqueueReply(result);
-        }
-      }
+    if (outstanding != 0) {
+      drainReplies();
     }
 #endif
 
@@ -796,7 +896,7 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
 #endif
         return;
       }
-      if (!channel.trySend(*pending)) {
+      if (!submit(*pending)) {
         sched_yield();
         continue;
       }
@@ -820,12 +920,10 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
                               ? std::min(acceptAfter, clientDeadline)
                               : clientDeadline;
 #ifdef SIMX_SHARDED_ORDER_GATEWAY
-    bool busy = clientWorkPending || outstanding != 0;
-    if (!clientWorkPending && outstanding != 0) {
+    bool busy = clientWorkPending || drained;
+    if (!busy) {
       replyWake.exchange(true, std::memory_order_acq_rel);
-      const auto requested = outstanding;
-      drainReplies();
-      busy = outstanding != requested;
+      busy = drainReplies();
     }
     const int readyCount = waitForEvents(events.data(), static_cast<nfds_t>(events.size()),
                                         busy ? 0 : waitTimeout(nextWake, now));
@@ -909,7 +1007,7 @@ void runOrderGateway(int listener, int control, OrderChannel &channel,
         outstanding += responses != nullptr;
         command.gatewayReceiveNs = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(receivedAt.time_since_epoch()).count());
-        if (!channel.trySend(command)) {
+        if (!submit(command)) {
           pending = command;
           break;
         }

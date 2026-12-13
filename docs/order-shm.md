@@ -28,19 +28,27 @@ only. It conveys no order acceptance or execution outcome.
 ## Send and receive
 
 The ring has 1,024 slots of 64 bytes. Each record contains a request ID, an
-exchange order ID, participant and instrument IDs, integer price ticks and
+exchange order ID, participant and instrument IDs, unsigned wire price and
 quantity, the order action, and optional ingress sequence and gateway receive
 time in nanoseconds. New uses side and order kind. Cancel and Replace identify
 a live order by its exchange order ID. Keep unused wire fields zero. The
-transport preserves the SHM fields verbatim.
+transport preserves the SHM fields verbatim. The producer supplies a
+price in the instrument's [wire units](api-rest.md#authentication-and-formats).
 
 The order ring also carries the partition's roster, initialized before
 descriptor handoff. On successful login the TCP gateway caches the participant's
 16-bit slot and stamps it onto each command. A configured matching worker
 requires the slot to identify the command's participant and uses it to update
 account rows on fills. The standalone worker accepts commands with the default
-unset slot. The order ring uses SHM ABI version 4. Restart both order processes
+unset slot. The order ring uses SHM ABI version 5. Restart both order processes
 together when upgrading.
+
+The integrated single-loop TCP gateway enables command wake-ups on the
+order ring. When idle, the worker arms a notification and checks the
+ring again before waiting on its Unix control sockets. The producer
+notifies it only after publishing a command when a wake is armed.
+Standalone SHM producers and the experimental sharded gateway keep
+their existing polling path.
 
 ```cpp
 #include "simx/include/ipc/orderChannel.hpp"
@@ -69,6 +77,14 @@ const bool available = receiver.tryReceive(received);
 at the sender. `tryReceive` returns false when the ring is empty. A successful
 receive yields a copy of the record, allowing the sender to reuse its slot.
 
+The overloads `trySend(records, count)` and `tryReceive(records, count)`
+transfer the available FIFO prefix and return the number transferred. They
+publish the new ring position once per batch, including when it wraps.
+A batch read can require a minimum before advancing. Continue from the
+returned count when a transfer is partial. Batch and
+single-record operations share the same ring layout and can be used by the
+opposite endpoints.
+
 ### How slots are reused
 
 The read and write positions advance independently. The ring masks each
@@ -96,10 +112,10 @@ The [TCP gateway](order-gateway.md) accepts multiple client connections and
 publishes their complete commands through one writer on the SHM ring.
 
 The [matching gateway](matching-gateway.md) consumes the order ring and
-publishes a correlated result to a second SPSC ring for each command.
+publishes command results and per-side fills to a second SPSC ring.
 
-The private result ring and the public market data ring have distinct shared
-memory type tags. Each has 1,024 slots of 64 bytes. The matching gateway
+The tagged private event ring and the public market data ring have distinct
+shared-memory type tags. The private ring uses 64-byte `OrderEvent` records. Each has 1,024 slots of 64 bytes. The matching gateway
 [guide](matching-gateway.md) describes their records and consumers.
 
 The [public TCP distributor](market-data.md) is the sole public-ring consumer
